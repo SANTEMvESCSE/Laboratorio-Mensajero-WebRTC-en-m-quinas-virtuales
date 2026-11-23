@@ -31,3 +31,21 @@
 - **Qué se hizo:** Diseño y exportación de los 6 diagramas UML en `docs/uml/` (`componentes`, `despliegue`, `secuencia_llamada`, `secuencia_archivos`, `secuencia_reto_sala`, `estados_conexion`), compilación de `docs/Informe_Investigacion_WebRTC_UTP.pdf` (7 páginas, máximo 10) e inicialización de Git con Commits 1 y 2 previos al código.
 - **Problema encontrado:** Verificar visualmente que las flechas del diagrama de componentes y despliegue no cruzaran bloques de módulos o VMs.
 - **Cómo se resolvió:** Se ajustaron coordenadas SVG en `render_uml.py` y se inspeccionaron las imágenes PNG exportadas.
+
+---
+
+## Fase 2: Infraestructura VirtualBox, Servidor TLS y Avance sin Interfaz (17 – 22 de noviembre de 2026)
+
+### Sesión 5 — 17 de noviembre de 2026 (3.5 horas — Tarde)
+- **Qué se hizo:** Implementación de `Vagrantfile`, `deploy/provision_vm.sh` (hostname, `/etc/hosts`, `ufw` 22/8080/8443, `systemd`), `deploy/mensajero-webrtc.service`, `server/node_server.py` (HTTP `:8080`, HTTPS/WSS `:8443` con certificado X.509 SAN, `/ws` y puente `/ws/node`), `scripts/cli_client.py`, `scripts/demo_fase2_consola.py` y `tests/test_signaling_nodes.py`.
+- **Problema encontrado:**
+  1. Evitar entregas duplicadas si `nodo-a` y `nodo-b` abren enlaces WebSocket mutuos en `/ws/node`.
+  2. `asyncio.run()` falla en entornos Windows aislados al invocar `socket.socketpair()`.
+- **Cómo se resolvió:**
+  1. `send_to_peer_node()` usa un único enlace activo y `mark_bridge_id()` deduplica por `msgId`.
+  2. Se incorporó `InMemoryCluster` + `run_sync()` para validar el protocolo JSON sin depender de loopback en el sandbox, manteniendo además el modo `--tcp` para las VMs reales.
+
+### Sesión 6 — 22 de noviembre de 2026 (2.0 horas)
+- **Qué se hizo:** Configuración de las IPs reales en Adaptador Puente / LAN (`192.168.1.38` para `nodo-a` Ubuntu Server y `192.168.1.39` para `nodo-b` Ubuntu Desktop), apertura de puertos UDP (`1024:65535/udp` y `from 192.168.1.0/24`) en `ufw`, actualización de `docs/Informe_Investigacion_WebRTC_UTP.pdf` y diagramas UML (`docs/uml/`) con las IPs reales, y verificación final de consola (`demo_fase2_consola.py`) y `pytest` (6/6) previa a la Primera Entrega.
+- **Problema encontrado:** Asegurar la comunicación directa entre las dos VMs en la LAN física y reflejar las IPs reales en el informe de investigación y diagramas antes de subir la Primera Entrega a GitHub.
+- **Cómo se resolvió:** Se fijaron las rutas y reglas `ufw` en `deploy/provision_vm.sh` y `Vagrantfile`, se regeneraron los UML e informe PDF, y se validó la comunicación inter-nodo y los logs en ambos nodos.
