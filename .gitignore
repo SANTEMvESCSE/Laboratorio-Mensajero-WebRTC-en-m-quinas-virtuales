@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Logs & temporary artifacts
+*.log
+temp_*.png
+temp_*.pdf
+.tmp/
+
+# Certificados TLS generados localmente y cache Vagrant
+certs/
+.vagrant/
+*.pem
+
+# Enunciado original del laboratorio
+Laboratorio_Mensajero_WebRTC_UTP.docx

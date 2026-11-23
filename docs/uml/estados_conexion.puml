@@ -1,0 +1,26 @@
+@startuml estados_conexion
+title Diagrama de Estados - Ciclo de Vida de Conexión WebRTC y Perfect Negotiation
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+
+[*] --> Desconectado
+Desconectado --> SeñalizacionConectada : WS /ws conectado y peer registrado
+SeñalizacionConectada --> EnSala : join-room(sala)
+
+state "Ciclo RTCPeerConnection (por cada par)" as PeerLife {
+  [*] --> New : new RTCPeerConnection()
+  New --> Checking : Intercambio SDP (Perfect Negotiation)\ny llegada de candidatos ICE
+  Checking --> Connected : Par de candidatos válido\n(SRTP + SCTP activos)
+  Checking --> Failed : Sin ruta P2P / timeout ICE
+  Connected --> Disconnected : Pérdida temporal de red
+  Disconnected --> Connected : ICE restart exitoso
+  Disconnected --> Closed : Par sale de sala / timeout
+  Failed --> Closed : Cierre y limpieza de par
+}
+
+EnSala --> PeerLife : Descubrimiento de par (peer-joined / room-peers)
+PeerLife --> EnSala : Par colgado / peer-left (notificación visible)
+EnSala --> SeñalizacionConectada : leave-room
+SeñalizacionConectada --> Desconectado : WS cerrado
+
+@enduml

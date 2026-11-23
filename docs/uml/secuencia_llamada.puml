@@ -1,0 +1,46 @@
+@startuml secuencia_llamada
+title Diagrama de Secuencia - Inicio de Videollamada entre Nodos Distintos
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+
+actor "Cliente A\n(Navegador)" as A
+participant "VM nodo-a\n(192.168.1.38:8443)" as NA
+participant "VM nodo-b\n(192.168.1.39:8443)" as NB
+actor "Cliente B\n(Navegador)" as B
+
+A -> NA : WS connect /ws
+A -> NA : {"type":"register","peerId":"pA","username":"Alice"}
+B -> NB : WS connect /ws
+B -> NB : {"type":"register","peerId":"pB","username":"Bob"}
+
+A -> NA : {"type":"join-room","room":"sala-1"}
+NA -> NB : [Inter-nodo] sync-peer-joined(sala-1, pA, nodo-a)
+B -> NB : {"type":"join-room","room":"sala-1"}
+NB -> NA : [Inter-nodo] sync-peer-joined(sala-1, pB, nodo-b)
+NB --> B : {"type":"room-peers","peers":[pA]}
+NA --> A : {"type":"peer-joined","peer":{"peerId":"pB","node":"nodo-b"}}
+
+note over A,B : A inicia RTCPeerConnection + getUserMedia()\ny genera Offer SDP (Perfect Negotiation)
+
+A -> NA : {"type":"offer","from":"pA","to":"pB","sdp":...}
+NA -> NB : [Inter-nodo WS] forward("offer", pA -> pB)
+NB --> B : {"type":"offer","from":"pA","to":"pB","sdp":...}
+
+note over B : B crea RTCPeerConnection, setRemoteDescription(offer)\ny genera Answer SDP
+
+B -> NB : {"type":"answer","from":"pB","to":"pA","sdp":...}
+NB -> NA : [Inter-nodo WS] forward("answer", pB -> pA)
+NA --> A : {"type":"answer","from":"pB","to":"pA","sdp":...}
+
+loop Intercambio asíncrono de Candidatos ICE
+  A -> NA : {"type":"ice-candidate","from":"pA","to":"pB","candidate":...}
+  NA -> NB : [Inter-nodo WS] forward("ice-candidate")
+  NB --> B : {"type":"ice-candidate", ...}
+  B -> NB : {"type":"ice-candidate","from":"pB","to":"pA","candidate":...}
+  NB -> NA : [Inter-nodo WS] forward("ice-candidate")
+  NA --> A : {"type":"ice-candidate", ...}
+end
+
+A <==> B : Conexión P2P Establecida\nSRTP (Audio Opus + Video VP8/H264) & SCTP DataChannel (Chat/Archivos)
+
+@enduml

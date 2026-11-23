@@ -1,0 +1,39 @@
+@startuml secuencia_archivos
+title Diagrama de Secuencia - Transferencia Confiable de Archivo (20 MB+) por Fragmentos
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+
+actor "Emisor\n(Cliente A)" as Emisor
+participant "FileTransferManager\n(Navegador A)" as FMA
+participant "RTCDataChannel 'files'\n(ordered:true, SCTP/DTLS)" as DC
+participant "FileTransferManager\n(Navegador B)" as FMB
+actor "Receptor\n(Cliente B)" as Receptor
+
+Emisor -> FMA : Selecciona archivo (ej. 20 MB)
+FMA -> FMA : Calcula SHA-256 con WebCrypto\n(crypto.subtle.digest)
+FMA -> DC : send JSON {"type":"file-meta","fileId":id,\n"name":nombre,"size":bytes,"mime":tipo,"sha256":hash,"totalChunks":N}
+DC -> FMB : Entrega ordenada de file-meta
+FMB -> FMB : Inicializa buffer de recepción [N fragmentos]
+
+loop Para cada fragmento i = 0 .. N-1 (chunk = 16 KB = 16384 B)
+  alt dc.bufferedAmount > 262144 (256 KB)
+    FMA -> FMA : Pausa envío y espera evento\nonbufferedamountlow
+  end
+  FMA -> DC : send ArrayBuffer (4B header index + 16KB payload)
+  DC -> FMB : Entrega confiable y en orden del fragmento i
+  FMB -> FMB : Almacena chunk y actualiza barra de progreso (%)
+end
+
+FMA -> DC : send JSON {"type":"file-eof","fileId":id}
+DC -> FMB : Entrega file-eof
+FMB -> FMB : Ensambla Blob completo\ny calcula SHA-256 del archivo recibido
+
+alt SHA-256 recibido == SHA-256 esperado
+  FMB -> DC : send JSON {"type":"file-ack","fileId":id,"status":"verified"}
+  FMB -> Receptor : Renderiza reproductor (<audio>/<video>/<img>/texto)\no enlace de descarga con sello "SHA-256 Verificado"
+else Faltan fragmentos o SHA-256 no coincide
+  FMB -> DC : send JSON {"type":"file-ack","fileId":id,"status":"corrupted"}
+  FMB -> Receptor : Muestra alerta de archivo interrumpido/corrupto
+end
+
+@enduml

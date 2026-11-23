@@ -1,0 +1,50 @@
+@startuml componentes
+title Diagrama de Componentes - Mensajero WebRTC Distribuido (UTP)
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+
+package "Navegador Cliente (Anfitrión / Red Local)" {
+  [Interfaz Web\n(HTML5 + CSS3)] as UI
+  package "Módulos JavaScript (app.js)" {
+    [SignalingClient\n(WebSocket)] as SigClient
+    [MediaManager\n(getUserMedia / Sintético)] as MediaMgr
+    [ScreenShareController\n(getDisplayMedia / Bloqueo)] as ScreenCtrl
+    [PeerMeshManager\n(RTCPeerConnection + Perfect Negotiation\n+ Control de Bitrate)] as MeshMgr
+    [ChatChannel\n(RTCDataChannel texto)] as ChatCh
+    [FileTransferManager\n(RTCDataChannel 16KB + SHA-256\n+ bufferedAmountLowThreshold)] as FileMgr
+  }
+
+  UI --> SigClient : eventos de sala / UI
+  UI --> MediaMgr : activar/silenciar audio y video
+  UI --> ScreenCtrl : iniciar/detener pantalla
+  UI --> ChatCh : enviar mensaje
+  UI --> FileMgr : enviar/cancelar archivo
+
+  ScreenCtrl --> MeshMgr : replaceTrack() / addTrack()
+  MediaMgr --> MeshMgr : MediaStreamTrack (audio/video)
+  SigClient --> MeshMgr : SDP offer/answer & ICE
+  MeshMgr --> ChatCh : crea DataChannel "chat"
+  MeshMgr --> FileMgr : crea DataChannel "files"
+}
+
+package "Nodo Servidor (VM VirtualBox nodo-a / nodo-b — Python Tornado + systemd)" {
+  [Servidor Web Estático\n(HTTP :8080 / HTTPS :8443)] as HttpSrv
+  [Servidor de Señalización\n(WebSocket /ws · TLS SAN)] as WsSrv
+  [Gestor de Salas y Turno Pantalla\n(RoomManager)] as RoomMgr
+  [Puente Inter-Nodo\n(WebSocket /ws/node)] as Bridge
+  [Registro de Eventos\n(journald / STDOUT)] as Logger
+
+  HttpSrv ..> UI : sirve index.html, css, js por HTTPS
+  SigClient <--> WsSrv : WSS/WS JSON dirigido
+  WsSrv --> RoomMgr : create/join/leave/screen-lock
+  WsSrv --> Bridge : reenvía mensajes a otra VM
+  WsSrv --> Logger : registra eventos
+  Bridge --> Logger : registra reenvíos
+}
+
+cloud "Par Remoto (Otro Navegador)" as RemotePeer
+MeshMgr <--> RemotePeer : SRTP (audio/video) + SCTP/DTLS (DataChannels)
+Bridge <--> [Puente VM Par\n(ws://nodo-b:8080/ws/node)] : sincronización salas & señalización (/etc/hosts)
+
+@enduml

@@ -1,0 +1,37 @@
+@startuml despliegue
+title Diagrama de Despliegue — Dos Máquinas Virtuales VirtualBox (Adaptador Puente LAN 192.168.1.0/24)
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+
+node "Equipo Anfitrión (Windows 11 · 10 cores / 15.6 GB RAM + Oracle VirtualBox Tipo 2)" as Host {
+  node "Navegador A (Anfitrión Windows)" as NavA {
+    artifact "HTML/JS WebRTC Client" as AppA
+  }
+  node "Navegador B (VM nodo-b Chrome / Anfitrión)" as NavB {
+    artifact "HTML/JS WebRTC Client" as AppB
+  }
+
+  node "Red LAN / Adaptador Puente VirtualBox (Bridged: 192.168.1.0/24)" as Net {
+    node "VM 1: nodo-a (192.168.1.38)\nUbuntu Server 64-bit · 2 vCPU / 1 GB RAM\n/etc/hosts + ufw (22, 8080, 8443/tcp + 1024:65535/udp)" as VMA {
+      component "systemd: mensajero-webrtc.service\nnode_server.py\nHTTP/WS :8080 | HTTPS/WSS :8443 (TLS SAN)" as SrvA
+    }
+
+    node "VM 2: nodo-b (192.168.1.39)\nUbuntu Desktop 64-bit · 2 vCPU / 1 GB RAM\n/etc/hosts + ufw (22, 8080, 8443/tcp + 1024:65535/udp)" as VMB {
+      component "systemd: mensajero-webrtc.service\nnode_server.py\nHTTP/WS :8080 | HTTPS/WSS :8443 (TLS SAN)" as SrvB
+    }
+  }
+}
+
+cloud "Internet / LAN\n(STUN público stun:stun.l.google.com:19302)" as STUN
+
+AppA --> SrvA : HTTPS/WSS :8443 (Secure Context)\no HTTP/WS :8080 en 192.168.1.38
+AppB --> SrvB : HTTPS/WSS :8443 (Secure Context)\no HTTP/WS :8080 en 192.168.1.39
+
+SrvA <--> SrvB : WS Inter-Nodo por /etc/hosts\nws://nodo-b:8080/ws/node <-> ws://nodo-a:8080/ws/node
+
+AppA <..> STUN : UDP 19302 (ICE / STUN)
+AppB <..> STUN : UDP 19302 (ICE / STUN)
+
+AppA <==> AppB : P2P WebRTC Directo\nSRTP (audio/video) + SCTP/DTLS (DataChannel) sobre UDP
+
+@enduml

@@ -1,0 +1,38 @@
+@startuml secuencia_reto_sala
+title Diagrama de Secuencia (RETO) - 4to Participante Entra a Sala Grupal en Malla
+skinparam shadowing false
+skinparam backgroundColor #FFFFFF
+
+actor "P1 (nodo-a)" as P1
+actor "P2 (nodo-a)" as P2
+actor "P3 (nodo-b)" as P3
+participant "nodo-a & nodo-b\n(Señalización)" as Sig
+actor "P4 (nodo-b)\n[Nuevo]" as P4
+
+note over P1,P3 : P1, P2 y P3 ya están en videollamada grupal\n(3 conexiones P2P activas en malla)
+
+P4 -> Sig : join-room("sala-reto", peerId="P4", node="nodo-b")
+Sig --> P4 : room-peers([P1, P2, P3])
+Sig --> P1 : peer-joined(P4)
+Sig --> P2 : peer-joined(P4)
+Sig --> P3 : peer-joined(P4)
+
+note over P1,P4 : Cada par recalcula control de ancho de banda\n(setParameters maxBitrate=450kbps para N>=4)
+
+par Conexión P4 <-> P1 (cross-node nodo-b -> nodo-a)
+  P4 <-> Sig : Perfect Negotiation (offer/answer/ICE dirigidos P4 <-> P1)
+  Sig <-> P1 : Reenvío inter-nodo WS
+  P4 <==> P1 : Nuevo enlace P2P SRTP/SCTP
+else Conexión P4 <-> P2 (cross-node nodo-b -> nodo-a)
+  P4 <-> Sig : Perfect Negotiation (offer/answer/ICE dirigidos P4 <-> P2)
+  Sig <-> P2 : Reenvío inter-nodo WS
+  P4 <==> P2 : Nuevo enlace P2P SRTP/SCTP
+else Conexión P4 <-> P3 (local en nodo-b)
+  P4 <-> Sig : Perfect Negotiation (offer/answer/ICE dirigidos P4 <-> P3)
+  Sig <-> P3 : Entrega local WS
+  P4 <==> P3 : Nuevo enlace P2P SRTP/SCTP
+end
+
+note over P1,P4 : Malla completa con N=4: 6 conexiones totales (N*(N-1)/2)\nCuadrícula actualizada 2x2 con 4 participantes
+
+@enduml
