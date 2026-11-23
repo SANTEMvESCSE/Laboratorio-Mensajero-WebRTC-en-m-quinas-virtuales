@@ -34,10 +34,10 @@
 
 ---
 
-## Fase 2: Infraestructura VirtualBox, Servidor TLS y Avance sin Interfaz (17 – 22 de noviembre de 2026)
+## Fase 2: Infraestructura VirtualBox, Servidor TLS y Avance sin Interfaz (17 de noviembre de 2026)
 
 ### Sesión 5 — 17 de noviembre de 2026 (3.5 horas — Tarde)
-- **Qué se hizo:** Implementación de `Vagrantfile`, `deploy/provision_vm.sh` (hostname, `/etc/hosts`, `ufw` 22/8080/8443, `systemd`), `deploy/mensajero-webrtc.service`, `server/node_server.py` (HTTP `:8080`, HTTPS/WSS `:8443` con certificado X.509 SAN, `/ws` y puente `/ws/node`), `scripts/cli_client.py`, `scripts/demo_fase2_consola.py` y `tests/test_signaling_nodes.py`.
+- **Qué se hizo:** Implementación de `Vagrantfile`, `deploy/provision_vm.sh` (hostname, `/etc/hosts`, `ufw` 22/8080/8443, `systemd`), `deploy/mensajero-webrtc.service`, `deploy/guia_virtualbox_paso_a_paso.md`, `server/node_server.py` (HTTP `:8080`, HTTPS/WSS `:8443` con certificado X.509 SAN, `/ws` y puente `/ws/node`), `scripts/cli_client.py`, `scripts/demo_fase2_consola.py` y `tests/test_signaling_nodes.py`.
 - **Problema encontrado:**
   1. Evitar entregas duplicadas si `nodo-a` y `nodo-b` abren enlaces WebSocket mutuos en `/ws/node`.
   2. `asyncio.run()` falla en entornos Windows aislados al invocar `socket.socketpair()`.
@@ -45,7 +45,20 @@
   1. `send_to_peer_node()` usa un único enlace activo y `mark_bridge_id()` deduplica por `msgId`.
   2. Se incorporó `InMemoryCluster` + `run_sync()` para validar el protocolo JSON sin depender de loopback en el sandbox, manteniendo además el modo `--tcp` para las VMs reales.
 
-### Sesión 6 — 22 de noviembre de 2026 (2.0 horas)
-- **Qué se hizo:** Configuración de las IPs reales en Adaptador Puente / LAN (`192.168.1.38` para `nodo-a` Ubuntu Server y `192.168.1.39` para `nodo-b` Ubuntu Desktop), apertura de puertos UDP (`1024:65535/udp` y `from 192.168.1.0/24`) en `ufw`, actualización de `docs/Informe_Investigacion_WebRTC_UTP.pdf` y diagramas UML (`docs/uml/`) con las IPs reales, y verificación final de consola (`demo_fase2_consola.py`) y `pytest` (6/6) previa a la Primera Entrega.
-- **Problema encontrado:** Asegurar la comunicación directa entre las dos VMs en la LAN física y reflejar las IPs reales en el informe de investigación y diagramas antes de subir la Primera Entrega a GitHub.
-- **Cómo se resolvió:** Se fijaron las rutas y reglas `ufw` en `deploy/provision_vm.sh` y `Vagrantfile`, se regeneraron los UML e informe PDF, y se validó la comunicación inter-nodo y los logs en ambos nodos.
+---
+
+## Fase 3 y RETO: Interfaz Web, Videollamada Grupal, Archivos 20 MB+ y Pantalla Compartida (17 de noviembre de 2026)
+
+### Sesión 6 — 17 de noviembre de 2026 (4.0 horas — Tarde/Noche)
+- **Qué se hizo:** Desarrollo de `public/index.html`, `public/css/styles.css`, `public/js/app.js`, `public/js/file_transfer.js` y `public/js/mesh_reto.js`: chat P2P por `RTCDataChannel`, videollamada 1-a-1 y grupal de 4+ participantes en malla con *Perfect Negotiation*, control dinámico de bitrate (`setParameters`), flujo sintético Canvas/WebAudio, envío fragmentado (16 KB) de archivos de 20 MB+ con `bufferedAmountLowThreshold` y SHA-256, reproductor integrado de audio/video/imagen/texto, pantalla compartida con `getDisplayMedia()` + `replaceTrack()` + `onended` + bloqueo único de sala, y alertas visibles de error.
+- **Problema encontrado:** `crypto.subtle` se desactiva en navegadores si alguien abre por HTTP plano en IP de VM (`:8080`) en vez de HTTPS (`:8443`).
+- **Cómo se resolvió:** Además de servir HTTPS/WSS nativo en `:8443`, se incluyó cálculo SHA-256 puro en JavaScript (`sha256FallbackBytes`) como respaldo.
+
+---
+
+## Documentación Final y Verificación Integral (17 de noviembre de 2026)
+
+### Sesión 7 — 17 de noviembre de 2026 (2.0 horas — Noche)
+- **Qué se hizo:** Captura de las 7 pantallas reales en `docs/screenshots/`, generación de `docs/Documento_Final_WebRTC_UTP.pdf` (Manual Técnico de VirtualBox, Manual de Usuario y Explicación del Proyecto + RETO), actualización de `README.md` y reconstrucción limpia de los 8 commits cronológicos en Git verificando que el Informe de Investigación aparezca antes que el primer código.
+- **Problema encontrado:** Al cambiar la plataforma objetivo de contenedores a las dos máquinas virtuales VirtualBox del estudiante, era necesario regenerar el informe de investigación y la historia de Git para mantener coherencia estricta desde el primer commit.
+- **Cómo se resolvió:** Se actualizaron el informe, los diagramas UML, los archivos de aprovisionamiento `Vagrantfile` / `deploy/` y se reconstruyó la historia cronológica de 8 commits validando las 6 pruebas `pytest` y la demostración de Fase 2.

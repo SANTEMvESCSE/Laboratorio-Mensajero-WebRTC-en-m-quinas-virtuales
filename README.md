@@ -1,25 +1,27 @@
-# Mensajero WebRTC Distribuido — Laboratorio UTP (Primera Entrega: Fases 1 y 2)
+# Mensajero WebRTC Distribuido — Laboratorio UTP (VirtualBox + RETO)
 
-Primer avance del sistema distribuido sobre **dos máquinas virtuales en Oracle VirtualBox (`nodo-a` y `nodo-b`)** conectadas en red **Adaptador Puente / LAN (`192.168.1.0/24`: `192.168.1.38` y `192.168.1.39`)**, con señalización WebSocket inter-nodo por nombre (`/etc/hosts`), arranque reproducible mediante `Vagrantfile` / `deploy/provision_vm.sh`, servicio `systemd`, cliente de consola interactivo y logs verificables en ambos nodos **sin interfaz gráfica**.
+Aplicación distribuida de comunicación en tiempo real sobre **dos máquinas virtuales en Oracle VirtualBox (`nodo-a` y `nodo-b`)** conectadas en red Adaptador Puente / LAN (`192.168.1.0/24`: `192.168.1.38` y `192.168.1.39`), con señalización WebSocket inter-nodo por nombre (`/etc/hosts`), comunicación directa P2P WebRTC (audio, video, chat por `RTCDataChannel`, transferencia fragmentada de archivos de 20 MB+ con verificación SHA-256) y **RETO completo** (videollamada grupal en malla de 4+ participantes, *Perfect Negotiation*, control dinámico de bitrate y compartir pantalla con `getDisplayMedia()`).
 
-> **Regla de historial Git:** El informe de investigación ([docs/Informe_Investigacion_WebRTC_UTP.pdf](docs/Informe_Investigacion_WebRTC_UTP.pdf)), los diagramas UML ([docs/uml/](docs/uml/)) y la bitácora inicial ([BITACORA.md](BITACORA.md)) quedaron registrados en el primer commit antes de cualquier archivo de código fuente.
+> **Regla de historial Git:** El informe de investigación ([docs/Informe_Investigacion_WebRTC_UTP.pdf](docs/Informe_Investigacion_WebRTC_UTP.pdf)) y los diagramas UML ([docs/uml/](docs/uml/)) se registraron en los primeros commits antes de cualquier archivo de código fuente.
 
 ---
 
-## Documentación Entregada (Primera Entrega)
+## Documentación Entregada
 
 | Documento | Ubicación | Descripción |
 | :--- | :--- | :--- |
 | **Informe de Investigación (Fase 1)** | [docs/Informe_Investigacion_WebRTC_UTP.pdf](docs/Informe_Investigacion_WebRTC_UTP.pdf) | Respuestas con fuentes RFC/W3C/VirtualBox a las 6 capas y Bloques A–H (7 páginas, máximo 10). |
+| **Documento Final (Entrega)** | [docs/Documento_Final_WebRTC_UTP.pdf](docs/Documento_Final_WebRTC_UTP.pdf) | Manual Técnico de VirtualBox con capturas reales, Manual de Usuario y Explicación del Proyecto + RETO. |
 | **Diagramas UML** | [docs/uml/](docs/uml/) | Fuentes `.puml` y exportaciones `.png` (componentes, despliegue VirtualBox, secuencias y estados). |
-| **Bitácora de Trabajo** | [BITACORA.md](BITACORA.md) | Sesiones de Fase 1 y Fase 2 con problemas resueltos y declaración de uso de IA. |
+| **Bitácora de Trabajo** | [BITACORA.md](BITACORA.md) | Registro por sesión con problemas resueltos y declaración de uso de IA. |
 
 ---
 
 ## Requisitos
 
-- **Virtualización (entorno objetivo):** Oracle VirtualBox con dos máquinas virtuales Ubuntu/Debian 64-bit en red **Adaptador Puente (Bridged)** en `192.168.1.0/24` (`nodo-a` en `192.168.1.38` y `nodo-b` en `192.168.1.39`), o creación automática con [Vagrantfile](Vagrantfile).
-- **Anfitrión / pruebas locales:** Python 3.11+ y dependencias de [requirements.txt](requirements.txt) (`pip install -r requirements.txt`).
+- **Virtualización (entorno objetivo):** Oracle VirtualBox con dos máquinas virtuales Ubuntu/Debian 64-bit (1 GB RAM y 2 vCPU recomendados por VM; opcionalmente Vagrant para crearlas automáticamente con [Vagrantfile](Vagrantfile)).
+- **En el anfitrión / pruebas locales:** Python 3.11+ y dependencias de [requirements.txt](requirements.txt) (`pip install -r requirements.txt`).
+- **Navegador web en el anfitrión:** Chrome, Edge o Firefox moderno con soporte WebRTC.
 
 ---
 
@@ -28,15 +30,17 @@ Primer avance del sistema distribuido sobre **dos máquinas virtuales en Oracle 
 | Servicio | Puerto | Protocolo / Uso | Firewall (`ufw`) |
 | :--- | :--- | :--- | :--- |
 | SSH | `22` | Administración remota de cada VM | `22/tcp ALLOW` |
-| `node_server.py` (Interno / CLI) | `8080` | HTTP (`/api/status`, `/api/logs`), WebSocket `/ws` y puente inter-nodo `/ws/node` | `8080/tcp ALLOW` |
-| `node_server.py` (HTTPS / WSS) | `8443` | **HTTPS y WSS con TLS SAN** (Contexto Seguro por IP de VM) | `8443/tcp ALLOW` |
-| WebRTC P2P (ICE / SRTP / SCTP) | `1024:65535` | Tráfico P2P directo entre pares y subred LAN | `1024:65535/udp ALLOW` y `from 192.168.1.0/24` |
+| `node_server.py` (Interno / CLI) | `8080` | HTTP estático, `/api/status`, `/api/logs`, puente inter-nodo `/ws/node` | `8080/tcp ALLOW` |
+| `node_server.py` (Navegador HTTPS) | `8443` | **HTTPS y WSS con TLS SAN** (Contexto Seguro para cámara/mic/pantalla por IP) | `8443/tcp ALLOW` |
+| WebRTC P2P (ICE / SRTP / SCTP) | `1024:65535` | Flujos directos de audio, video, chat y archivos entre navegadores | `1024:65535/udp ALLOW` y `from 192.168.1.0/24` |
 
 ---
 
-## Despliegue Reproducible en las 2 Máquinas Virtuales (VirtualBox)
+## Instrucciones de Ejecución
 
-1. Copia el repositorio en ambas VMs (`192.168.1.38` para `nodo-a` y `192.168.1.39` para `nodo-b`) y ejecuta el aprovisionamiento idempotente (configura `hostname`, `/etc/hosts`, `ufw` y servicio `systemd`):
+### Opción 1: Despliegue en tus 2 Máquinas Virtuales de VirtualBox (Recomendada)
+Con las IPs configuradas (`192.168.1.38` para `nodo-a` y `192.168.1.39` para `nodo-b`):
+1. Copia el repositorio a ambas VMs y ejecuta el script de aprovisionamiento en cada una:
    ```bash
    # En VM 1 (192.168.1.38 - nodo-a):
    sudo bash deploy/provision_vm.sh nodo-a
@@ -44,66 +48,93 @@ Primer avance del sistema distribuido sobre **dos máquinas virtuales en Oracle 
    # En VM 2 (192.168.1.39 - nodo-b):
    sudo bash deploy/provision_vm.sh nodo-b
    ```
-2. Verifica en cada VM que el servicio `systemd` arrancó correctamente y revisa sus logs en vivo:
+2. Verifica en cada VM que el servicio `systemd` quedó activo:
    ```bash
    sudo systemctl status mensajero-webrtc
    sudo journalctl -u mensajero-webrtc -f
    ```
-3. También puedes levantar y aprovisionar ambas VMs automáticamente desde cero con Vagrant:
-   ```bash
-   vagrant up
-   ```
+
+### Opción 2: Creación Automática de las 2 VMs con Vagrant
+```bash
+vagrant up
+```
 
 ---
 
-## Comandos para Ejecutar y Probar el Avance de Fase 2 (Sin Interfaz / Consola)
+## Pruebas de Fase 2 (Sin Interfaz / Consola)
 
-1. **Demostración automatizada (consola + logs en ambos nodos):**
+1. **Demostración automatizada (consola + logs de ambos nodos):**
    ```bash
    python scripts/demo_fase2_consola.py
-   # Con sockets TCP reales en localhost:
+   # O usando sockets TCP reales en localhost:
    python scripts/demo_fase2_consola.py --tcp
    ```
 2. **Suite de pruebas automatizadas (`pytest`):**
    ```bash
    pytest -v tests/test_signaling_nodes.py
    ```
-3. **Prueba interactiva manual en consola contra las dos VMs encendidas:**
+3. **Prueba interactiva manual contra las dos VMs encendidas:**
    ```bash
-   # Terminal 1 (conectado a nodo-a):
    python scripts/cli_client.py --url ws://192.168.1.38:8080/ws --user Alice --room general
-
-   # Terminal 2 (conectado a nodo-b):
    python scripts/cli_client.py --url ws://192.168.1.39:8080/ws --user Bob --room general
-   ```
-4. **Consultar estado y logs HTTP de ambos nodos:**
-   ```bash
-   curl http://192.168.1.38:8080/api/status
-   curl http://192.168.1.39:8080/api/logs
    ```
 
 ---
 
-## Estructura del Repositorio (Primera Entrega)
+## Cómo Probar Fase 3 y el RETO (4+ Participantes y Pantalla Compartida)
+
+1. Abre **4 pestañas** repartidas entre ambas VMs usando **HTTPS (`:8443`)** (aceptando el certificado local la primera vez):
+   - En tu PC Windows (Cliente A → VM 1): `https://192.168.1.38:8443` (`nodo-a`)
+   - En el navegador de VM 2 (Cliente B → VM 2): `https://192.168.1.39:8443` (`nodo-b`)
+   - Para el RETO (4 participantes): abre 2 pestañas más en tu PC apuntando a `:8443` de `192.168.1.38` y `192.168.1.39`.
+2. Si pruebas las 4 pestañas en un mismo computador con una sola cámara física, marca **Usar cámara/audio sintético** antes de presionar **📞 Iniciar Videollamada**.
+3. Conecta los 4 participantes a la misma sala (`sala-reto` o `general`), verifica la cuadrícula 2×2 y el ajuste automático a `450 kbps/par`.
+4. Presiona **🖥️ Compartir Pantalla** en uno de los participantes para verlo en la **Vista destacada (Spotlight)** superior y comprobar el bloqueo si otro usuario intenta compartir al mismo tiempo.
+5. Envía mensajes por el chat P2P y prueba **⚡ Enviar 20 MB** o archivos de audio, video, imagen y texto para comprobar la barra de progreso, el sello `SHA-256 ✓` y la reproducción integrada.
+
+---
+
+## Video de Demostración (Máximo 5 Minutos)
+
+- **Enlace al video de demostración:** *[Insertar aquí enlace de YouTube/Drive antes de enviar por Google Classroom — demostrando encendido/estado de las dos VMs VirtualBox, chat P2P, videollamada 1-a-1 y grupal de 4 participantes + pantalla compartida, y envío de archivos de audio, video, texto y 20 MB]*.
+
+---
+
+## Problemas Conocidos y Consideraciones
+
+- **Advertencia de certificado en navegador:** Al abrir `https://192.168.1.38:8443` y `https://192.168.1.39:8443`, el navegador muestra una advertencia porque el certificado TLS SAN es autofirmado localmente; basta con aceptar la excepción una vez para habilitar `getUserMedia()`, `getDisplayMedia()` y `WSS` en Contexto Seguro.
+- **Uso en otra subred LAN:** Ambas VMs operan con **Adaptador Puente (Bridged)** en la LAN `192.168.1.0/24` (`192.168.1.38` y `192.168.1.39`). Si las trasladas a otra subred, pasa tus IPs explícitas con `sudo bash deploy/provision_vm.sh <nodo-a|nodo-b> <mi_ip> <ip_par>`.
+
+---
+
+## Estructura del Repositorio
 
 ```text
-Laboratorio-Mensajero-WebRTC-en-m-quinas-virtuales/
-├── Vagrantfile                  # Creación reproducible de las 2 VMs en VirtualBox
+Mensajero_WebRTC_U/
+├── Vagrantfile                 # Creación reproducible de las 2 VMs en VirtualBox
 ├── requirements.txt
 ├── README.md
 ├── BITACORA.md
 ├── deploy/
-│   ├── provision_vm.sh          # Aprovisionamiento (/etc/hosts, Python, ufw, systemd)
+│   ├── provision_vm.sh         # Aprovisionamiento (/etc/hosts, Python, ufw, systemd)
 │   └── mensajero-webrtc.service # Unidad systemd para arranque automático
 ├── server/
 │   ├── __init__.py
-│   └── node_server.py           # HTTP :8080, HTTPS/WSS :8443 (TLS SAN), /ws y puente /ws/node
+│   └── node_server.py          # HTTP :8080, HTTPS/WSS :8443 (TLS SAN), /ws, puente /ws/node
+├── public/
+│   ├── index.html
+│   ├── css/styles.css
+│   └── js/
+│       ├── app.js              # Señalización, Perfect Negotiation, medios y chat DataChannel
+│       ├── file_transfer.js    # Fragmentación 16 KB, buffer control, SHA-256 y reproductor
+│       └── mesh_reto.js        # Malla 4+ participantes, bitrate dinámico, pantalla compartida y demo
 ├── scripts/
-│   ├── cli_client.py            # Cliente de consola interactivo (Fase 2)
-│   └── demo_fase2_consola.py    # Demostración automatizada Fase 2 + logs de ambos nodos
+│   ├── cli_client.py           # Cliente de consola interactivo (Fase 2)
+│   └── demo_fase2_consola.py   # Demostración automatizada Fase 2 + logs
 ├── tests/
-│   └── test_signaling_nodes.py  # Suite pytest (puente, consola, señalización 4 pares, TLS SAN)
+│   └── test_signaling_nodes.py # Suite pytest (puente, consola, sala 4 pares, pantalla, 20 MB, TLS SAN)
 └── docs/
     ├── Informe_Investigacion_WebRTC_UTP.pdf
-    └── uml/                     # Fuentes .puml y exportaciones .png
+    ├── Documento_Final_WebRTC_UTP.pdf
+    └── uml/                    # Fuentes .puml y exportaciones .png
 ```
