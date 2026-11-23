@@ -1,4 +1,4 @@
-"""Suite de pruebas automatizadas del servidor distribuido y señalización (Fase 2)."""
+"""Suite de pruebas automatizadas del servidor distribuido y señalización (Fase 2 + RETO)."""
 
 from __future__ import annotations
 
@@ -191,6 +191,10 @@ def test_05_file_chunking_20mb_and_sha256_integrity() -> None:
     corrupted = b"".join(chunks[:-1])
     assert len(corrupted) != size_bytes
     assert hashlib.sha256(corrupted).hexdigest() != expected_sha
+
+    # Verificar que los archivos estáticos de la interfaz, transferencia y RETO existen en public/
+    for rel in ("index.html", "css/styles.css", "js/app.js", "js/file_transfer.js", "js/mesh_reto.js"):
+        assert (ROOT / "public" / rel).is_file(), f"Falta archivo estático public/{rel}"
 
 
 def test_06_tls_san_certificate_and_vm_provisioning_files(tmp_path: pathlib.Path) -> None:

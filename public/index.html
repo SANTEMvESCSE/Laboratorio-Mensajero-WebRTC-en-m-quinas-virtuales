@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Mensajero WebRTC Distribuido — UTP</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">UTP</span>
+      <div>
+        <h1>Mensajero WebRTC Distribuido</h1>
+        <p class="brand-sub">Sistemas Distribuidos · Nodos VirtualBox + Señalización WSS + P2P</p>
+      </div>
+    </div>
+
+    <div class="status-pills">
+      <span id="pill-node" class="pill pill-node">Nodo: detectando...</span>
+      <span id="pill-bridge" class="pill pill-warn">Puente inter-nodo: --</span>
+      <span id="pill-ws" class="pill pill-warn">WS: desconectado</span>
+      <span id="pill-p2p" class="pill pill-neutral">P2P: sin pares</span>
+      <span id="pill-bitrate" class="pill pill-info">Bitrate máx: 1500 kbps</span>
+    </div>
+  </header>
+
+  <div id="error-banner" class="error-banner hidden" role="alert">
+    <div class="error-content">
+      <strong id="error-title">Aviso del sistema</strong>
+      <span id="error-message"></span>
+    </div>
+    <button id="btn-close-error" class="btn-icon" title="Cerrar alerta">✕</button>
+  </div>
+
+  <main class="workspace">
+    <!-- Panel izquierdo: conexión, salas y participantes -->
+    <aside class="panel panel-left">
+      <section class="card">
+        <h2>Identidad y Sala</h2>
+        <label class="field">
+          <span>Nombre de usuario</span>
+          <input id="input-username" type="text" value="Alice" maxlength="32" placeholder="Ej. Alice">
+        </label>
+        <label class="field">
+          <span>Sala</span>
+          <div class="row-inline">
+            <input id="input-room" type="text" value="general" maxlength="32" placeholder="general">
+            <button id="btn-connect" class="btn btn-primary">Conectar</button>
+          </div>
+        </label>
+        <div class="row-inline" style="margin-top: 6px;">
+          <input id="input-new-room" type="text" maxlength="32" placeholder="Nueva sala...">
+          <button id="btn-create-room" class="btn btn-secondary" disabled>Crear</button>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="chk-synthetic-media" type="checkbox">
+          <span>Usar cámara/audio sintético (para pruebas sin cámara o multi-pestaña)</span>
+        </label>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Salas Activas</h2>
+          <button id="btn-refresh-rooms" class="btn-mini" title="Actualizar salas">↻</button>
+        </div>
+        <ul id="room-list" class="item-list">
+          <li class="muted">Conéctate para ver salas...</li>
+        </ul>
+      </section>
+
+      <section class="card flex-grow">
+        <div class="card-header">
+          <h2>Participantes (<span id="peer-count">0</span>)</h2>
+          <span id="current-room-badge" class="badge">Sin sala</span>
+        </div>
+        <ul id="peer-list" class="item-list">
+          <li class="muted">Sin participantes en la sala</li>
+        </ul>
+      </section>
+    </aside>
+
+    <!-- Zona central: Spotlight de pantalla compartida, cuadrícula de videos y controles -->
+    <section class="panel panel-center">
+      <div id="spotlight-area" class="spotlight hidden">
+        <div class="spotlight-header">
+          <span id="spotlight-label">🖥️ Pantalla compartida</span>
+          <span class="badge badge-accent">Vista destacada</span>
+        </div>
+        <div class="spotlight-video-wrap">
+          <video id="spotlight-video" autoplay playsinline></video>
+        </div>
+      </div>
+
+      <div id="video-grid" class="video-grid" data-count="1">
+        <div id="local-tile" class="video-tile">
+          <video id="local-video" autoplay playsinline muted></video>
+          <div class="tile-overlay">
+            <span id="local-tile-name" class="tile-name">Tú (Local)</span>
+            <span class="tile-tags">
+              <span id="local-node-tag" class="node-tag">nodo-a</span>
+              <span id="local-media-tag" class="media-tag">Media inactivo</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <button id="btn-start-call" class="btn btn-success" disabled>📞 Iniciar Videollamada</button>
+        <button id="btn-toggle-mic" class="btn btn-secondary" disabled>🎤 Silenciar Mic</button>
+        <button id="btn-toggle-cam" class="btn btn-secondary" disabled>📷 Apagar Cámara</button>
+        <button id="btn-share-screen" class="btn btn-accent" disabled>🖥️ Compartir Pantalla</button>
+        <button id="btn-hangup" class="btn btn-danger" disabled>📴 Colgar</button>
+        <button id="btn-test-cam-error" class="btn btn-ghost" title="Probar alerta de permiso denegado">⚠️ Probar Error</button>
+      </div>
+    </section>
+
+    <!-- Panel derecho: Chat P2P y Transferencia de Archivos -->
+    <aside class="panel panel-right">
+      <section class="card chat-card">
+        <div class="card-header">
+          <h2>Chat P2P (RTCDataChannel)</h2>
+          <span id="chat-channel-badge" class="badge">Canal cerrado</span>
+        </div>
+        <div id="chat-messages" class="chat-messages">
+          <div class="chat-system">Conéctate a una sala con otro participante para chatear directo P2P.</div>
+        </div>
+        <form id="chat-form" class="row-inline">
+          <input id="input-chat" type="text" placeholder="Escribe un mensaje P2P..." autocomplete="off" disabled>
+          <button id="btn-send-chat" type="submit" class="btn btn-primary" disabled>Enviar</button>
+        </form>
+      </section>
+
+      <section class="card files-card">
+        <div class="card-header">
+          <h2>Archivos P2P (16 KB + SHA-256)</h2>
+          <span id="file-channel-badge" class="badge">Inactivo</span>
+        </div>
+
+        <div class="file-controls">
+          <input id="input-file" type="file" disabled>
+          <div class="row-inline">
+            <button id="btn-send-file" class="btn btn-primary" disabled>📤 Enviar Archivo</button>
+            <button id="btn-send-20mb" class="btn btn-secondary" disabled title="Genera un archivo de 20 MiB y lo envía por fragmentos">⚡ Enviar 20 MB</button>
+            <button id="btn-abort-file" class="btn btn-danger hidden">✕ Interrumpir</button>
+          </div>
+        </div>
+
+        <div id="transfer-progress-box" class="progress-box hidden">
+          <div class="progress-meta">
+            <span id="transfer-label">Enviando...</span>
+            <span id="transfer-pct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="transfer-bar" class="progress-fill" style="width: 0%"></div>
+          </div>
+          <div id="transfer-detail" class="progress-detail">0.00 MB / 0.00 MB · SHA-256 pendiente</div>
+        </div>
+
+        <div id="received-files" class="received-files">
+          <div class="muted">Los archivos recibidos (audio, video, imagen, texto o binarios de 20 MB+) aparecerán aquí con verificación SHA-256.</div>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="js/file_transfer.js"></script>
+  <script src="js/mesh_reto.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
