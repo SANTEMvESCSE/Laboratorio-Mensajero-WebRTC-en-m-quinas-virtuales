@@ -20,6 +20,25 @@
     else grid.dataset.count = "many";
   }
 
+  function safePlayRemoteVideo(vid) {
+    if (!vid || !vid.srcObject) return;
+    const p = vid.play();
+    if (p && typeof p.catch === "function") {
+      p.catch(() => {
+        vid.muted = true;
+        vid.play().catch(() => {});
+        if (!vid._unlockAudioAttached) {
+          vid._unlockAudioAttached = true;
+          const unlock = () => {
+            vid.muted = false;
+            vid.play().catch(() => {});
+          };
+          document.addEventListener("click", unlock, { once: true });
+        }
+      });
+    }
+  }
+
   function ensureRemoteTile(peerInfo, stream) {
     const grid = getGridElement();
     if (!grid) return null;
@@ -63,7 +82,7 @@
       grid.appendChild(tile);
       updateGridCount();
     }
-    if (stream) {
+    if (stream && stream.getTracks().length > 0) {
       const vid = document.getElementById(`remote-video-${peerInfo.peerId}`);
       if (vid) {
         if (vid.srcObject !== stream) {
@@ -73,7 +92,7 @@
           }
           vid.srcObject = stream;
         }
-        vid.play().catch(() => {});
+        safePlayRemoteVideo(vid);
       }
     }
     return tile;
@@ -176,20 +195,27 @@
     const ops = [];
     peersMap.forEach((entry) => {
       if (!entry.pc) return;
-      let videoSender = entry.pc.getSenders().find((s) => s.track && s.track.kind === "video");
-      if (!videoSender && typeof entry.pc.getTransceivers === "function") {
-        const videoTransceiver = entry.pc
+      let videoTransceiver = null;
+      if (typeof entry.pc.getTransceivers === "function") {
+        videoTransceiver = entry.pc
           .getTransceivers()
           .find(
             (t) =>
               (t.sender && t.sender.track && t.sender.track.kind === "video") ||
               (t.receiver && t.receiver.track && t.receiver.track.kind === "video")
           );
-        if (videoTransceiver) {
-          videoSender = videoTransceiver.sender;
-        }
       }
+      const videoSender =
+        (videoTransceiver && videoTransceiver.sender) ||
+        entry.pc.getSenders().find((s) => s.track && s.track.kind === "video");
       if (videoSender) {
+        if (
+          newTrack &&
+          videoTransceiver &&
+          (videoTransceiver.direction === "recvonly" || videoTransceiver.direction === "inactive")
+        ) {
+          videoTransceiver.direction = "sendrecv";
+        }
         ops.push(videoSender.replaceTrack(newTrack).catch(() => {}));
       }
     });

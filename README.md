@@ -91,7 +91,7 @@ vagrant up
    - En tu **PC Windows** (Cliente A → VM 1): abre `https://192.168.1.38:8443` (`nodo-a`, usuario por defecto `Alice`).
    - En el **escritorio de VM 2 (`192.168.1.39`)**: haz doble clic en **Mensajero WebRTC (nodo-b)** o ejecuta `abrir-mensajero` en su terminal (abre Google Chrome en `https://192.168.1.39:8443`, usuario automático `Bob`).
    - Para el **RETO (4 participantes)**: abre 2 pestañas más en tu PC Windows apuntando a `:8443` de `192.168.1.38` y `192.168.1.39`.
-2. Si pruebas las 4 pestañas en un mismo computador con una sola cámara física, marca **Usar cámara/audio sintético** antes de presionar **📞 Iniciar Videollamada**.
+2. Si algún navegador tiene cámara/micrófono ocupado o ausente, la interfaz te permite seguir recibiendo audio/video remoto e iniciar videollamada con los dispositivos disponibles en cada equipo.
 3. Conecta los 4 participantes a la misma sala (`sala-reto` o `general`), verifica la cuadrícula 2×2 y el ajuste automático a `450 kbps/par`.
 4. Presiona **🖥️ Compartir Pantalla** en uno de los participantes para verlo en la **Vista destacada (Spotlight)** superior y comprobar el bloqueo si otro usuario intenta compartir al mismo tiempo.
 5. Envía mensajes por el chat P2P y prueba **⚡ Enviar 20 MB** o archivos de audio, video, imagen y texto para comprobar la barra de progreso, el sello `SHA-256 ✓` y la reproducción integrada.

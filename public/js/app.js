@@ -1,5 +1,5 @@
-/* Núcleo de señalización WebSocket, captura de medios (real/sintético),
- * llamada WebRTC 1-a-1 y chat P2P por RTCDataChannel.
+/* Núcleo de señalización WebSocket, captura real de cámara/micrófono,
+ * llamada WebRTC bidireccional y chat P2P por RTCDataChannel.
  */
 
 (function () {
@@ -26,7 +26,7 @@
     activeScreenSharerName: null,
     peers: new Map(), // peerId -> { pc, peerInfo, chatChannel, fileChannel, polite, makingOffer, ignoreOffer, isSettingRemoteAnswerPending, pendingCandidates, remoteStream }
     roomPeersMeta: new Map(), // peerId -> { peerId, username, node }
-    syntheticTimer: null,
+    mediaTriedAuto: false,
     acquiringMediaPromise: null
   };
 
@@ -46,7 +46,6 @@
     btnConnect: document.getElementById("btn-connect"),
     btnCreateRoom: document.getElementById("btn-create-room"),
     btnRefreshRooms: document.getElementById("btn-refresh-rooms"),
-    chkSynthetic: document.getElementById("chk-synthetic-media"),
     roomList: document.getElementById("room-list"),
     peerList: document.getElementById("peer-list"),
     peerCount: document.getElementById("peer-count"),
@@ -116,126 +115,120 @@
     el.chatMessages.scrollTop = el.chatMessages.scrollHeight;
   }
 
-  function createSyntheticMediaStream(label, nodeName) {
-    const canvas = document.createElement("canvas");
-    canvas.width = 640;
-    canvas.height = 360;
-    const ctx = canvas.getContext("2d");
+  const VIDEO_CONSTRAINTS = {
+    width: { ideal: 640 },
+    height: { ideal: 480 },
+    frameRate: { ideal: 15 }
+  };
 
-    if (state.syntheticTimer) {
-      clearInterval(state.syntheticTimer);
-    }
+  const AUDIO_CONSTRAINTS = {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true
+  };
 
-    let tick = 0;
-    const drawFrame = () => {
-      tick += 1;
-      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-      const hue = (nodeName === "nodo-b" ? 205 : 22) + (tick % 40);
-      grad.addColorStop(0, `hsl(${hue}, 65%, 22%)`);
-      grad.addColorStop(1, "#0f172a");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Rejilla decorativa
-      ctx.strokeStyle = "rgba(255,255,255,0.08)";
-      for (let x = 0; x < canvas.width; x += 40) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, canvas.height);
-        ctx.stroke();
-      }
-
-      // Círculo animado simulando actividad de cámara
-      const cx = 320 + Math.cos(tick * 0.08) * 140;
-      const cy = 175 + Math.sin(tick * 0.06) * 55;
-      ctx.fillStyle = "rgba(56, 189, 248, 0.35)";
-      ctx.beginPath();
-      ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = "#7dd3fc";
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Texto identificador
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = "bold 26px Segoe UI, sans-serif";
-      ctx.fillText(label, 28, 52);
-      ctx.fillStyle = "#fdba74";
-      ctx.font = "600 16px Segoe UI, sans-serif";
-      ctx.fillText(`Nodo: ${nodeName} · Stream Sintético WebRTC`, 28, 82);
-      ctx.fillStyle = "#94a3b8";
-      ctx.font = "15px Consolas, monospace";
-      ctx.fillText(new Date().toLocaleTimeString(), 28, 330);
-    };
-
-    drawFrame();
-    state.syntheticTimer = setInterval(drawFrame, 100);
-    const stream = canvas.captureStream(15);
-
-    // Añadir pista de audio silenciosa/tono suave por WebAudio
-    try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        const audioCtx = new AudioCtx();
-        if (audioCtx.state === "suspended") {
-          audioCtx.resume().catch(() => {});
-        }
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        gain.gain.value = 0.001; // tono casi inaudible para transportar track de audio válido
-        osc.connect(gain);
-        const dest = audioCtx.createMediaStreamDestination();
-        gain.connect(dest);
-        osc.start();
-        dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-      }
-    } catch (_err) {
-      // Sin soporte de AudioContext en entorno restringido
-    }
-    return stream;
-  }
-
-  async function acquireLocalMedia() {
-    if (state.localStream) {
-      return state.localStream;
-    }
+  async function acquireLocalMedia({ retryVideo = false } = {}) {
     if (state.acquiringMediaPromise) {
       return state.acquiringMediaPromise;
     }
-    state.acquiringMediaPromise = (async () => {
-      if (el.chkSynthetic.checked) {
-        state.localStream = createSyntheticMediaStream(state.username, state.nodeName);
-      } else {
+
+    if (state.localStream) {
+      if (retryVideo && state.localStream.getVideoTracks().length === 0) {
         try {
-          if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            throw new Error("Contexto no seguro o API getUserMedia no disponible.");
-          }
-          const mediaPromise = navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: true
-          });
-          const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error("Tiempo de espera agotado (2.5s) buscando cámara/micrófono.")), 2500)
-          );
-          state.localStream = await Promise.race([mediaPromise, timeoutPromise]);
-        } catch (err) {
+          const extraCam = await navigator.mediaDevices.getUserMedia({ video: VIDEO_CONSTRAINTS, audio: false });
+          extraCam.getVideoTracks().forEach((t) => state.localStream.addTrack(t));
+          state.camEnabled = true;
+          el.localVideo.srcObject = state.localStream;
+          el.localVideo.muted = true;
+          el.localVideo.play().catch(() => {});
+          updateMediaButtons();
+          await syncAllPeersTracks();
+        } catch (camErr) {
           showError(
-            "Sin cámara/micrófono físico o permiso pendiente",
-            `${err.name || "MediaError"}: ${err.message}. Se activó flujo sintético Canvas+Audio automático.`,
+            "Cámara no disponible en este equipo",
+            `${camErr.name || "CameraError"}: ${camErr.message}. Puedes seguir recibiendo video remoto y usar micrófono o compartir pantalla.`,
             true
           );
-          el.chkSynthetic.checked = true;
-          state.localStream = createSyntheticMediaStream(state.username, state.nodeName);
+        }
+      }
+      return state.localStream;
+    }
+
+    state.acquiringMediaPromise = (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showError(
+          "Contexto no seguro para cámara/micrófono",
+          `Abre la aplicación por HTTPS en https://${location.hostname}:8443 para habilitar getUserMedia().`,
+          false
+        );
+        updateMediaButtons();
+        return null;
+      }
+
+      let acquired = null;
+      try {
+        acquired = await navigator.mediaDevices.getUserMedia({
+          video: VIDEO_CONSTRAINTS,
+          audio: AUDIO_CONSTRAINTS
+        });
+      } catch (bothErr) {
+        const tracks = [];
+        let camErr = null;
+        let micErr = null;
+        try {
+          const vStream = await navigator.mediaDevices.getUserMedia({ video: VIDEO_CONSTRAINTS, audio: false });
+          vStream.getVideoTracks().forEach((t) => tracks.push(t));
+        } catch (e) {
+          camErr = e;
+        }
+        try {
+          const aStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: AUDIO_CONSTRAINTS });
+          aStream.getAudioTracks().forEach((t) => tracks.push(t));
+        } catch (e) {
+          micErr = e;
+        }
+
+        if (tracks.length > 0) {
+          acquired = new MediaStream(tracks);
+          if (camErr && !micErr) {
+            showError(
+              "Cámara ocupada o no conectada en este equipo",
+              `${camErr.name || "CameraError"}: ${camErr.message}. Micrófono activo y recibiendo video remoto.`,
+              true
+            );
+          } else if (micErr && !camErr) {
+            showError(
+              "Micrófono no disponible en este equipo",
+              `${micErr.name || "AudioError"}: ${micErr.message}. Cámara activa y recibiendo audio remoto.`,
+              true
+            );
+          }
+        } else {
+          showError(
+            "No se detectó cámara ni micrófono físico",
+            `${bothErr.name || "MediaError"}: ${bothErr.message}. Sigues recibiendo el video y audio de los demás participantes.`,
+            true
+          );
         }
       }
 
-      el.localVideo.srcObject = state.localStream;
-      el.localVideo.play().catch(() => {});
-      state.micEnabled = true;
-      state.camEnabled = true;
+      if (acquired) {
+        state.localStream = acquired;
+        el.localVideo.srcObject = acquired;
+        el.localVideo.muted = true;
+        el.localVideo.play().catch(() => {});
+        state.camEnabled = acquired.getVideoTracks().length > 0;
+        state.micEnabled = acquired.getAudioTracks().length > 0;
+      } else {
+        state.camEnabled = false;
+        state.micEnabled = false;
+      }
+
       updateMediaButtons();
+      await syncAllPeersTracks();
       return state.localStream;
     })();
+
     try {
       return await state.acquiringMediaPromise;
     } finally {
@@ -244,16 +237,17 @@
   }
 
   function updateMediaButtons() {
-    const hasMedia = Boolean(state.localStream);
-    el.btnToggleMic.disabled = !hasMedia;
-    el.btnToggleCam.disabled = !hasMedia;
-    el.btnShareScreen.disabled = !hasMedia || !state.currentRoom;
-    el.btnHangup.disabled = !hasMedia && state.peers.size === 0;
+    const hasAudio = Boolean(state.localStream && state.localStream.getAudioTracks().length > 0);
+    const hasVideo = Boolean(state.localStream && state.localStream.getVideoTracks().length > 0);
+    el.btnToggleMic.disabled = !hasAudio;
+    el.btnToggleCam.disabled = !hasVideo;
+    el.btnShareScreen.disabled = !state.currentRoom;
+    el.btnHangup.disabled = !hasAudio && !hasVideo && state.peers.size === 0;
     el.btnToggleMic.textContent = state.micEnabled ? "🎤 Silenciar Mic" : "🔇 Activar Mic";
     el.btnToggleCam.textContent = state.camEnabled ? "📷 Apagar Cámara" : "📷 Encender Cámara";
-    el.localMediaTag.textContent = hasMedia
-      ? `${state.camEnabled ? "Cam ON" : "Cam OFF"} · ${state.micEnabled ? "Mic ON" : "Mic OFF"}`
-      : "Media inactivo";
+    const camLabel = hasVideo ? (state.camEnabled ? "Cam ON" : "Cam OFF") : "Sin Cam";
+    const micLabel = hasAudio ? (state.micEnabled ? "Mic ON" : "Mic OFF") : "Sin Mic";
+    el.localMediaTag.textContent = (hasVideo || hasAudio) ? `${camLabel} · ${micLabel}` : "Solo receptor";
   }
 
   function isPeerConnected(pc) {
@@ -338,27 +332,73 @@
     }
   }
 
-  function getActiveOutgoingTracks() {
-    const tracks = [];
-    if (state.localStream) {
-      state.localStream.getAudioTracks().forEach((t) => tracks.push({ track: t, stream: state.localStream }));
-    }
+  function getActiveOutgoingTracksMap() {
+    const audioTrack =
+      state.localStream && state.localStream.getAudioTracks().length > 0
+        ? state.localStream.getAudioTracks()[0]
+        : null;
     const screenTrack =
-      state.isSharingScreen && state.screenStream ? state.screenStream.getVideoTracks()[0] : null;
-    if (screenTrack) {
-      tracks.push({ track: screenTrack, stream: state.localStream || state.screenStream });
-    } else if (state.localStream) {
-      const camTrack = state.localStream.getVideoTracks()[0];
-      if (camTrack) {
-        tracks.push({ track: camTrack, stream: state.localStream });
+      state.isSharingScreen && state.screenStream && state.screenStream.getVideoTracks().length > 0
+        ? state.screenStream.getVideoTracks()[0]
+        : null;
+    const camTrack =
+      state.localStream && state.localStream.getVideoTracks().length > 0
+        ? state.localStream.getVideoTracks()[0]
+        : null;
+    return {
+      audio: audioTrack ? { track: audioTrack, stream: state.localStream } : null,
+      video: screenTrack
+        ? { track: screenTrack, stream: state.localStream || state.screenStream }
+        : camTrack
+          ? { track: camTrack, stream: state.localStream }
+          : null
+    };
+  }
+
+  async function syncLocalTracksToPeer(entry) {
+    if (!entry || !entry.pc) return;
+    const pc = entry.pc;
+    const desired = getActiveOutgoingTracksMap();
+    const transceivers = typeof pc.getTransceivers === "function" ? pc.getTransceivers() : [];
+
+    for (const kind of ["audio", "video"]) {
+      const target = desired[kind];
+      const tr = transceivers.find(
+        (t) =>
+          (t.receiver && t.receiver.track && t.receiver.track.kind === kind) ||
+          (t.sender && t.sender.track && t.sender.track.kind === kind)
+      );
+      if (tr && tr.sender) {
+        if (target) {
+          if (tr.sender.track !== target.track) {
+            await tr.sender.replaceTrack(target.track).catch(() => {});
+          }
+          if (tr.direction === "recvonly" || tr.direction === "inactive") {
+            tr.direction = "sendrecv";
+          }
+        }
+      } else if (target) {
+        const alreadySender = pc.getSenders().some((s) => s.track && s.track.kind === kind);
+        if (!alreadySender) {
+          pc.addTrack(target.track, target.stream);
+        }
       }
     }
-    return tracks;
+  }
+
+  async function syncAllPeersTracks() {
+    const ops = [];
+    state.peers.forEach((entry) => {
+      ops.push(syncLocalTracksToPeer(entry));
+    });
+    await Promise.all(ops);
   }
 
   function ensurePeerConnection(peerInfo) {
     if (state.peers.has(peerInfo.peerId)) {
-      return state.peers.get(peerInfo.peerId);
+      const existing = state.peers.get(peerInfo.peerId);
+      syncLocalTracksToPeer(existing);
+      return existing;
     }
 
     const pc = new RTCPeerConnection(RTC_CONFIG);
@@ -378,10 +418,8 @@
     };
     state.peers.set(peerInfo.peerId, entry);
 
-    // Adjuntar pistas activas (audio + cámara o pantalla compartida si un par entra tarde)
-    getActiveOutgoingTracks().forEach(({ track, stream }) => {
-      pc.addTrack(track, stream);
-    });
+    // Adjuntar pistas activas (audio + cámara o pantalla compartida)
+    syncLocalTracksToPeer(entry);
 
     // Canales simétricos pre-negociados en ambos pares (evita dependencias de rol polite/impolite)
     const chatCh = pc.createDataChannel("chat", { ordered: true, negotiated: true, id: 0 });
@@ -404,29 +442,36 @@
       }
     };
 
-    pc.ontrack = ({ track, streams }) => {
-      if (streams && streams[0]) {
-        entry.remoteStream = streams[0];
-      } else {
-        const exists = entry.remoteStream.getTracks().some((t) => t.id === track.id);
-        if (!exists) {
-          entry.remoteStream.addTrack(track);
-        }
+    pc.ontrack = ({ track }) => {
+      entry.remoteStream
+        .getTracks()
+        .filter((t) => t.kind === track.kind && t.id !== track.id)
+        .forEach((oldTrack) => entry.remoteStream.removeTrack(oldTrack));
+
+      if (!entry.remoteStream.getTracks().some((t) => t.id === track.id)) {
+        entry.remoteStream.addTrack(track);
       }
-      if (window.MeshRetoController) {
-        window.MeshRetoController.attachRemoteStream(
-          peerInfo,
-          entry.remoteStream,
-          isPeerConnected(pc) ? "connected" : pc.connectionState || pc.iceConnectionState
-        );
-        if (state.activeScreenSharerId === peerInfo.peerId) {
-          window.MeshRetoController.showSpotlightForPeer(
-            peerInfo.peerId,
-            state.activeScreenSharerName || peerInfo.username,
-            state.peers
+
+      const refresh = () => {
+        if (window.MeshRetoController) {
+          window.MeshRetoController.attachRemoteStream(
+            peerInfo,
+            entry.remoteStream,
+            isPeerConnected(pc) ? "connected" : pc.connectionState || pc.iceConnectionState
           );
+          if (state.activeScreenSharerId === peerInfo.peerId) {
+            window.MeshRetoController.showSpotlightForPeer(
+              peerInfo.peerId,
+              state.activeScreenSharerName || peerInfo.username,
+              state.peers
+            );
+          }
         }
-      }
+      };
+
+      refresh();
+      track.onunmute = refresh;
+      track.onended = refresh;
     };
 
     const syncConnState = () => {
@@ -459,7 +504,10 @@
     pc.onnegotiationneeded = async () => {
       try {
         entry.makingOffer = true;
-        const offer = await pc.createOffer();
+        const offer = await pc.createOffer({
+          offerToReceiveAudio: true,
+          offerToReceiveVideo: true
+        });
         if (pc.signalingState !== "stable") return;
         await pc.setLocalDescription(offer);
         sendSignaling({
@@ -481,18 +529,6 @@
     }
     updateP2PStatusUI();
     return entry;
-  }
-
-  function attachLocalTracksToPeer(entry, _stream) {
-    if (!entry || !entry.pc) return;
-    const existingKinds = new Set(
-      entry.pc.getSenders().map((s) => s.track && s.track.kind).filter(Boolean)
-    );
-    getActiveOutgoingTracks().forEach(({ track, stream }) => {
-      if (!existingKinds.has(track.kind)) {
-        entry.pc.addTrack(track, stream);
-      }
-    });
   }
 
   async function flushPendingCandidates(entry) {
@@ -533,9 +569,9 @@
           return;
         }
 
-        if (description.type === "offer" && !state.localStream) {
-          const stream = await acquireLocalMedia();
-          attachLocalTracksToPeer(entry, stream);
+        if (description.type === "offer" && !state.localStream && !state.mediaTriedAuto) {
+          state.mediaTriedAuto = true;
+          acquireLocalMedia();
         }
 
         if (offerCollision && pc.signalingState !== "stable") {
@@ -710,7 +746,7 @@
       sendSignaling({ type: "register", username });
     };
 
-    ws.onmessage = async (ev) => {
+    async function processSignalingMessage(ev) {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
         case "registered":
@@ -744,10 +780,12 @@
           renderPeerList();
           updateMediaButtons();
           appendChatSystem(`Te uniste a la sala '${msg.room}' (${msg.peers.length} par(es) conectado(s)).`);
-          // Pre-adquirir medios locales para evitar bloqueo mDNS y garantizar visibilidad bidireccional
-          await acquireLocalMedia();
           for (const p of msg.peers || []) {
             ensurePeerConnection(p);
+          }
+          if (!state.localStream && !state.mediaTriedAuto) {
+            state.mediaTriedAuto = true;
+            acquireLocalMedia();
           }
           if (state.activeScreenSharerId && window.MeshRetoController) {
             window.MeshRetoController.showSpotlightForPeer(
@@ -763,8 +801,11 @@
             state.roomPeersMeta.set(msg.peer.peerId, msg.peer);
             renderPeerList();
             appendChatSystem(`${msg.peer.username} (${msg.peer.node}) entró a la sala.`);
-            await acquireLocalMedia();
             ensurePeerConnection(msg.peer);
+            if (!state.localStream && !state.mediaTriedAuto) {
+              state.mediaTriedAuto = true;
+              acquireLocalMedia();
+            }
           }
           break;
 
@@ -807,6 +848,13 @@
           showError(`Error (${msg.code || "WS"})`, msg.message, false);
           break;
       }
+    }
+
+    let wsQueue = Promise.resolve();
+    ws.onmessage = (ev) => {
+      wsQueue = wsQueue
+        .then(() => processSignalingMessage(ev))
+        .catch((err) => console.error("Error procesando señal WS:", err));
     };
 
     ws.onclose = () => {
@@ -818,10 +866,9 @@
 
   async function startCall() {
     hideError();
-    const stream = await acquireLocalMedia();
-    state.peers.forEach((entry) => {
-      attachLocalTracksToPeer(entry, stream);
-    });
+    state.mediaTriedAuto = true;
+    await acquireLocalMedia({ retryVideo: true });
+    await syncAllPeersTracks();
     if (window.MeshRetoController) {
       window.MeshRetoController.applyBandwidthLimits(state.peers, el.pillBitrate);
     }
@@ -829,12 +876,9 @@
   }
 
   function hangupCall() {
+    state.mediaTriedAuto = false;
     if (state.isSharingScreen && window.MeshRetoController) {
       window.MeshRetoController.stopScreenShare(state, updateMediaButtons, sendSignaling);
-    }
-    if (state.syntheticTimer) {
-      clearInterval(state.syntheticTimer);
-      state.syntheticTimer = null;
     }
     if (state.localStream) {
       state.localStream.getTracks().forEach((t) => t.stop());
@@ -901,7 +945,7 @@
   el.btnTestCamError.addEventListener("click", () => {
     showError(
       "Error de medios: NotAllowedError",
-      "El usuario denegó el acceso a cámara/micrófono o el dispositivo está ocupado. Puedes usar flujo sintético de respaldo.",
+      "El usuario denegó el acceso a cámara/micrófono o el dispositivo está ocupado. Revisa los permisos del navegador o de la máquina virtual.",
       false
     );
   });
@@ -968,7 +1012,6 @@
     hideError,
     appendChatSystem,
     appendChatBubble,
-    createSyntheticMediaStream,
     renderRoomList,
     renderPeerList,
     updateP2PStatusUI,
