@@ -60,6 +60,8 @@ class NodeState:
 
         self.logs: collections.deque[str] = collections.deque(maxlen=300)
         self.running = True
+        self.started_at = dt.datetime.now(dt.timezone.utc)
+        self.ssl_port: int = 0
         self._bridge_task: asyncio.Task[None] | None = None
 
     def log(self, category: str, source: str, target: str, detail: str) -> str:
@@ -786,6 +788,8 @@ class StatusHandler(tornado.web.RequestHandler):
                 {
                     "node": self.state.node_name,
                     "port": self.state.port,
+                    "sslPort": self.state.ssl_port,
+                    "uptimeSeconds": round((dt.datetime.now(dt.timezone.utc) - self.state.started_at).total_seconds(), 1),
                     "peerNodeUrl": self.state.peer_node_url,
                     "bridgeConnected": self.state.bridge_connected,
                     "localPeersCount": len(self.state.local_clients),
@@ -880,11 +884,14 @@ class RootOrStaticHandler(tornado.web.RequestHandler):
                 ".json": "application/json; charset=utf-8",
             }.get(ext, "application/octet-stream")
             self.set_header("Content-Type", ctype)
+            if ext in (".html", ".js", ".css"):
+                self.set_header("Cache-Control", "no-cache")
             self.write(target.read_bytes())
             return
 
         if rel == "index.html":
             self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.set_header("Cache-Control", "no-cache")
             self.write(
                 json.dumps(
                     {
@@ -1069,6 +1076,7 @@ async def run_node(
 ) -> None:
     pdir = public_dir or DEFAULT_PUBLIC_DIR
     state = NodeState(node_name=node_name, port=port, peer_node_url=peer_node_url, public_dir=pdir)
+    state.ssl_port = ssl_port if ssl_port > 0 else 0
     app = make_app(state)
     app.listen(port)
     state.log("BOOT", node_name, f":{port}", f"Servidor HTTP/WS iniciado (PEER={state.peer_node_url or 'standalone'})")

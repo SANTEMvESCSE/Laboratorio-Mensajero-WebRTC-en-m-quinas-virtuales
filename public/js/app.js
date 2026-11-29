@@ -77,6 +77,11 @@
     btnAbortFile: document.getElementById("btn-abort-file")
   };
 
+  let usernameEdited = false;
+  el.inputUsername.addEventListener("input", () => {
+    usernameEdited = true;
+  });
+
   function showError(title, message, isWarning) {
     el.errorTitle.textContent = title;
     el.errorMessage.textContent = message;
@@ -333,6 +338,24 @@
     }
   }
 
+  function getActiveOutgoingTracks() {
+    const tracks = [];
+    if (state.localStream) {
+      state.localStream.getAudioTracks().forEach((t) => tracks.push({ track: t, stream: state.localStream }));
+    }
+    const screenTrack =
+      state.isSharingScreen && state.screenStream ? state.screenStream.getVideoTracks()[0] : null;
+    if (screenTrack) {
+      tracks.push({ track: screenTrack, stream: state.localStream || state.screenStream });
+    } else if (state.localStream) {
+      const camTrack = state.localStream.getVideoTracks()[0];
+      if (camTrack) {
+        tracks.push({ track: camTrack, stream: state.localStream });
+      }
+    }
+    return tracks;
+  }
+
   function ensurePeerConnection(peerInfo) {
     if (state.peers.has(peerInfo.peerId)) {
       return state.peers.get(peerInfo.peerId);
@@ -347,6 +370,7 @@
       makingOffer: false,
       ignoreOffer: false,
       isSettingRemoteAnswerPending: false,
+      retriedIce: false,
       pendingCandidates: [],
       chatChannel: null,
       fileChannel: null,
@@ -354,20 +378,16 @@
     };
     state.peers.set(peerInfo.peerId, entry);
 
-    // Adjuntar pistas locales si la llamada ya está iniciada
-    if (state.localStream) {
-      state.localStream.getTracks().forEach((track) => {
-        pc.addTrack(track, state.localStream);
-      });
-    }
+    // Adjuntar pistas activas (audio + cámara o pantalla compartida si un par entra tarde)
+    getActiveOutgoingTracks().forEach(({ track, stream }) => {
+      pc.addTrack(track, stream);
+    });
 
-    // Crear DataChannels en el par impolite (!polite) cuya oferta siempre prevalece en Perfect Negotiation
-    if (!polite) {
-      const chatCh = pc.createDataChannel("chat", { ordered: true });
-      wireDataChannel(entry, chatCh);
-      const fileCh = pc.createDataChannel("files", { ordered: true });
-      wireDataChannel(entry, fileCh);
-    }
+    // Canales simétricos pre-negociados en ambos pares (evita dependencias de rol polite/impolite)
+    const chatCh = pc.createDataChannel("chat", { ordered: true, negotiated: true, id: 0 });
+    wireDataChannel(entry, chatCh);
+    const fileCh = pc.createDataChannel("files", { ordered: true, negotiated: true, id: 1 });
+    wireDataChannel(entry, fileCh);
 
     pc.ondatachannel = (ev) => {
       wireDataChannel(entry, ev.channel);
@@ -399,6 +419,13 @@
           entry.remoteStream,
           isPeerConnected(pc) ? "connected" : pc.connectionState || pc.iceConnectionState
         );
+        if (state.activeScreenSharerId === peerInfo.peerId) {
+          window.MeshRetoController.showSpotlightForPeer(
+            peerInfo.peerId,
+            state.activeScreenSharerName || peerInfo.username,
+            state.peers
+          );
+        }
       }
     };
 
@@ -406,6 +433,12 @@
       const effectiveState = isPeerConnected(pc)
         ? "connected"
         : pc.connectionState || pc.iceConnectionState || "checking";
+      if (pc.iceConnectionState === "failed" && !entry.polite && !entry.retriedIce) {
+        entry.retriedIce = true;
+        if (typeof pc.restartIce === "function") {
+          pc.restartIce();
+        }
+      }
       if (window.MeshRetoController) {
         window.MeshRetoController.ensureRemoteTile(peerInfo, entry.remoteStream);
         window.MeshRetoController.updateTileStatus(peerInfo.peerId, effectiveState);
@@ -450,12 +483,12 @@
     return entry;
   }
 
-  function attachLocalTracksToPeer(entry, stream) {
-    if (!stream || !entry || !entry.pc) return;
+  function attachLocalTracksToPeer(entry, _stream) {
+    if (!entry || !entry.pc) return;
     const existingKinds = new Set(
       entry.pc.getSenders().map((s) => s.track && s.track.kind).filter(Boolean)
     );
-    stream.getTracks().forEach((track) => {
+    getActiveOutgoingTracks().forEach(({ track, stream }) => {
       if (!existingKinds.has(track.kind)) {
         entry.pc.addTrack(track, stream);
       }
@@ -475,62 +508,72 @@
   }
 
   async function handlePerfectNegotiationSignal(msg) {
-    const senderId = msg.from;
-    const meta = state.roomPeersMeta.get(senderId) || {
-      peerId: senderId,
-      username: msg.fromUsername || senderId,
-      node: msg.originNode || "remoto"
-    };
-    state.roomPeersMeta.set(senderId, meta);
-    const entry = ensurePeerConnection(meta);
-    const pc = entry.pc;
+    try {
+      const senderId = msg.from;
+      const meta = state.roomPeersMeta.get(senderId) || {
+        peerId: senderId,
+        username: msg.fromUsername || senderId,
+        node: msg.originNode || "remoto"
+      };
+      state.roomPeersMeta.set(senderId, meta);
+      const entry = ensurePeerConnection(meta);
+      const pc = entry.pc;
 
-    if (window.MeshRetoController) {
-      window.MeshRetoController.ensureRemoteTile(meta, entry.remoteStream);
-    }
-
-    if (msg.type === "offer" || msg.type === "answer") {
-      const description = msg.sdp;
-      const readyForOffer =
-        !entry.makingOffer && (pc.signalingState === "stable" || entry.isSettingRemoteAnswerPending);
-      const offerCollision = description.type === "offer" && !readyForOffer;
-      entry.ignoreOffer = !entry.polite && offerCollision;
-      if (entry.ignoreOffer) {
-        return;
+      if (window.MeshRetoController) {
+        window.MeshRetoController.ensureRemoteTile(meta, entry.remoteStream);
       }
 
-      if (description.type === "offer" && !state.localStream) {
-        const stream = await acquireLocalMedia();
-        attachLocalTracksToPeer(entry, stream);
-      }
+      if (msg.type === "offer" || msg.type === "answer") {
+        const description = msg.sdp;
+        const readyForOffer =
+          !entry.makingOffer && (pc.signalingState === "stable" || entry.isSettingRemoteAnswerPending);
+        const offerCollision = description.type === "offer" && !readyForOffer;
+        entry.ignoreOffer = !entry.polite && offerCollision;
+        if (entry.ignoreOffer) {
+          return;
+        }
 
-      entry.isSettingRemoteAnswerPending = description.type === "answer";
-      await pc.setRemoteDescription(description);
-      entry.isSettingRemoteAnswerPending = false;
-      await flushPendingCandidates(entry);
+        if (description.type === "offer" && !state.localStream) {
+          const stream = await acquireLocalMedia();
+          attachLocalTracksToPeer(entry, stream);
+        }
 
-      if (description.type === "offer") {
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        sendSignaling({
-          type: "answer",
-          to: senderId,
-          room: state.currentRoom,
-          sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
-        });
-      }
-    } else if (msg.type === "ice-candidate" && msg.candidate) {
-      if (!pc.remoteDescription || !pc.remoteDescription.type) {
-        entry.pendingCandidates.push(msg.candidate);
-        return;
-      }
-      try {
-        await pc.addIceCandidate(msg.candidate);
-      } catch (err) {
-        if (!entry.ignoreOffer) {
-          console.warn("Error agregando candidato ICE:", err);
+        if (offerCollision && pc.signalingState !== "stable") {
+          try {
+            await pc.setLocalDescription({ type: "rollback" });
+          } catch (_e) {}
+        }
+
+        entry.isSettingRemoteAnswerPending = description.type === "answer";
+        await pc.setRemoteDescription(description);
+        entry.isSettingRemoteAnswerPending = false;
+        await flushPendingCandidates(entry);
+
+        if (description.type === "offer") {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          sendSignaling({
+            type: "answer",
+            to: senderId,
+            room: state.currentRoom,
+            sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+          });
+        }
+      } else if (msg.type === "ice-candidate" && msg.candidate) {
+        if (!pc.remoteDescription || !pc.remoteDescription.type) {
+          entry.pendingCandidates.push(msg.candidate);
+          return;
+        }
+        try {
+          await pc.addIceCandidate(msg.candidate);
+        } catch (err) {
+          if (!entry.ignoreOffer) {
+            console.warn("Error agregando candidato ICE:", err);
+          }
         }
       }
+    } catch (err) {
+      console.warn("Error en señalización WebRTC:", err);
     }
   }
 
@@ -608,6 +651,17 @@
 
   async function detectNodeMetadata() {
     if (location.protocol === "file:") return;
+    if (
+      location.protocol === "http:" &&
+      location.hostname !== "localhost" &&
+      location.hostname !== "127.0.0.1"
+    ) {
+      showError(
+        "Contexto HTTP sin cifrar (:8080)",
+        `Para usar cámara, micrófono y compartir pantalla en la VM abre https://${location.hostname}:8443`,
+        true
+      );
+    }
     try {
       const res = await fetch("/api/status");
       if (!res.ok) return;
@@ -618,6 +672,10 @@
       el.localNodeTag.textContent = state.nodeName;
       el.pillBridge.textContent = state.bridgeConnected ? "Puente inter-nodo: activo" : "Puente inter-nodo: esperando";
       el.pillBridge.className = state.bridgeConnected ? "pill pill-ok" : "pill pill-warn";
+      if (!usernameEdited && el.inputUsername.value === "Alice" && state.nodeName === "nodo-b") {
+        el.inputUsername.value = "Bob";
+        el.localTileName.textContent = "Bob (Tú)";
+      }
     } catch (_err) {}
   }
 
@@ -626,6 +684,20 @@
     const targetRoom = el.inputRoom.value.trim() || "general";
     state.username = username;
     el.localTileName.textContent = `${username} (Tú)`;
+
+    if (state.ws) {
+      if (state.ws.readyState === WebSocket.OPEN && state.peerId && state.username === username) {
+        sendSignaling({ type: "join-room", room: targetRoom });
+        return;
+      }
+      state.ws.onclose = null;
+      state.ws.onmessage = null;
+      try {
+        state.ws.close();
+      } catch (_e) {}
+      state.ws = null;
+    }
+    Array.from(state.peers.keys()).forEach((pid) => removePeer(pid, false));
 
     const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${wsProto}//${location.host}/ws`;

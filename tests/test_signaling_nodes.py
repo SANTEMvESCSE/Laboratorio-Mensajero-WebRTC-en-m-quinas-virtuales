@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import math
 import pathlib
 import sys
@@ -14,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from server.node_server import InMemoryCluster, RootOrStaticHandler, ensure_self_signed_cert
+from server.node_server import InMemoryCluster, NodeState, RootOrStaticHandler, ensure_self_signed_cert, run_sync
 
 
 def test_01_inter_node_bridge_and_console_messages() -> None:
@@ -218,3 +219,72 @@ def test_06_tls_san_certificate_and_vm_provisioning_files(tmp_path: pathlib.Path
     assert "192.168.1.38" in vagrant_txt and "192.168.1.39" in vagrant_txt
     assert "mensajero-webrtc.service" in prov_txt and "8443/tcp" in prov_txt
     assert "ExecStart=/usr/bin/python3" in svc_txt
+    assert (ROOT / "scripts" / "qa_verify_vms.py").is_file()
+
+
+def test_07_bridge_resync_collision_and_frontend_hardening() -> None:
+    """Verifica sincronización completa de puente, desempate de pantalla y DataChannels negociados."""
+    cluster = InMemoryCluster(ROOT / "public")
+    try:
+        # 1. Deduplicación de tramas puente por msgId
+        assert cluster.state_a.mark_bridge_id("dup-1") is True
+        assert cluster.state_a.mark_bridge_id("dup-1") is False
+
+        # 2. Recuperación de estado tras reconexión (full-sync) limpiando pares obsoletos
+        cluster.state_a.peers["fantasma-b"] = {"peerId": "fantasma-b", "username": "Old", "node": "nodo-b", "room": "general"}
+        cluster.state_a.rooms["general"]["members"].add("fantasma-b")
+        run_sync(
+            cluster.state_a.handle_bridge_message(
+                json.dumps(
+                    {
+                        "msgId": "sync-1",
+                        "originNode": "nodo-b",
+                        "bridgeType": "full-sync",
+                        "peers": [{"peerId": "vivo-b", "username": "Bob", "node": "nodo-b", "room": "sala-sync"}],
+                        "rooms": [{"name": "sala-sync", "activeScreenSharer": "vivo-b"}],
+                    }
+                )
+            )
+        )
+        assert "fantasma-b" not in cluster.state_a.peers
+        assert "vivo-b" in cluster.state_a.peers
+        assert cluster.state_a.rooms["sala-sync"]["activeScreenSharer"] == "vivo-b"
+
+        # 3. Colisión simultánea de bloqueo de pantalla entre nodos (desempate determinista)
+        p_a = cluster.connect("nodo-a")
+        p_b = cluster.connect("nodo-b")
+        p_a.send({"type": "register", "peerId": "a-sharer", "username": "Ana"})
+        p_b.send({"type": "register", "peerId": "b-sharer", "username": "Beto"})
+        p_a.send({"type": "join-room", "room": "general"})
+        p_b.send({"type": "join-room", "room": "general"})
+        p_a.send({"type": "screen-share-start", "room": "general"})
+
+        # Simular llegada concurrente de lock de b-sharer a nodo-a cuando a-sharer ya tiene el turno
+        run_sync(
+            cluster.state_a.handle_bridge_message(
+                json.dumps(
+                    {
+                        "msgId": "collision-test",
+                        "originNode": "nodo-b",
+                        "bridgeType": "screen-lock",
+                        "room": "general",
+                        "sharerId": "b-sharer",
+                        "event": {"type": "screen-share-started", "room": "general", "peerId": "b-sharer", "username": "Beto"},
+                    }
+                )
+            )
+        )
+        denied = p_b.pop_type("screen-share-denied")
+        assert denied["activeSharerId"] == "a-sharer"
+        assert cluster.state_a.rooms["general"]["activeScreenSharer"] == "a-sharer"
+
+        p_a.close()
+        p_b.close()
+    finally:
+        cluster.stop()
+
+    # 4. Endurecimiento del cliente WebRTC: DataChannels simétricos pre-negociados (id 0 y 1)
+    app_js = (ROOT / "public" / "js" / "app.js").read_text(encoding="utf-8")
+    assert "negotiated: true, id: 0" in app_js
+    assert "negotiated: true, id: 1" in app_js
+    assert "Cache-Control" in (ROOT / "server" / "node_server.py").read_text(encoding="utf-8")

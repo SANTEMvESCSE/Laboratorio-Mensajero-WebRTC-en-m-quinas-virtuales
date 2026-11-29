@@ -73,7 +73,11 @@ vagrant up
    ```bash
    pytest -v tests/test_signaling_nodes.py
    ```
-3. **Prueba interactiva manual contra las dos VMs encendidas:**
+3. **Pruebas de calidad en vivo contra las dos VMs (`192.168.1.38` y `192.168.1.39`):**
+   ```bash
+   python scripts/qa_verify_vms.py
+   ```
+4. **Prueba interactiva manual contra las dos VMs encendidas:**
    ```bash
    python scripts/cli_client.py --url ws://192.168.1.38:8080/ws --user Alice --room general
    python scripts/cli_client.py --url ws://192.168.1.39:8080/ws --user Bob --room general
@@ -83,10 +87,10 @@ vagrant up
 
 ## Cómo Probar Fase 3 y el RETO (4+ Participantes y Pantalla Compartida)
 
-1. Abre **4 pestañas** repartidas entre ambas VMs usando **HTTPS (`:8443`)** (aceptando el certificado local la primera vez):
-   - En tu PC Windows (Cliente A → VM 1): `https://192.168.1.38:8443` (`nodo-a`)
-   - En el navegador de VM 2 (Cliente B → VM 2): `https://192.168.1.39:8443` (`nodo-b`)
-   - Para el RETO (4 participantes): abre 2 pestañas más en tu PC apuntando a `:8443` de `192.168.1.38` y `192.168.1.39`.
+1. Abre los navegadores repartidos entre ambas VMs usando **HTTPS (`:8443`)** (aceptando el certificado local la primera vez):
+   - En tu **PC Windows** (Cliente A → VM 1): abre `https://192.168.1.38:8443` (`nodo-a`, usuario por defecto `Alice`).
+   - En el **escritorio de VM 2 (`192.168.1.39`)**: haz doble clic en **Mensajero WebRTC (nodo-b)** o ejecuta `abrir-mensajero` en su terminal (abre Google Chrome en `https://192.168.1.39:8443`, usuario automático `Bob`).
+   - Para el **RETO (4 participantes)**: abre 2 pestañas más en tu PC Windows apuntando a `:8443` de `192.168.1.38` y `192.168.1.39`.
 2. Si pruebas las 4 pestañas en un mismo computador con una sola cámara física, marca **Usar cámara/audio sintético** antes de presionar **📞 Iniciar Videollamada**.
 3. Conecta los 4 participantes a la misma sala (`sala-reto` o `general`), verifica la cuadrícula 2×2 y el ajuste automático a `450 kbps/par`.
 4. Presiona **🖥️ Compartir Pantalla** en uno de los participantes para verlo en la **Vista destacada (Spotlight)** superior y comprobar el bloqueo si otro usuario intenta compartir al mismo tiempo.
@@ -130,9 +134,10 @@ Mensajero_WebRTC_U/
 │       └── mesh_reto.js        # Malla 4+ participantes, bitrate dinámico, pantalla compartida y demo
 ├── scripts/
 │   ├── cli_client.py           # Cliente de consola interactivo (Fase 2)
-│   └── demo_fase2_consola.py   # Demostración automatizada Fase 2 + logs
+│   ├── demo_fase2_consola.py   # Demostración automatizada Fase 2 + logs
+│   └── qa_verify_vms.py        # Verificación QA en vivo sobre las 2 VMs (HTTPS, WSS, RETO)
 ├── tests/
-│   └── test_signaling_nodes.py # Suite pytest (puente, consola, sala 4 pares, pantalla, 20 MB, TLS SAN)
+│   └── test_signaling_nodes.py # Suite pytest (7 pruebas: puente, consola, sala 4 pares, pantalla, 20 MB, TLS SAN)
 └── docs/
     ├── Informe_Investigacion_WebRTC_UTP.pdf
     ├── Documento_Final_WebRTC_UTP.pdf

@@ -176,7 +176,19 @@
     const ops = [];
     peersMap.forEach((entry) => {
       if (!entry.pc) return;
-      const videoSender = entry.pc.getSenders().find((s) => s.track && s.track.kind === "video");
+      let videoSender = entry.pc.getSenders().find((s) => s.track && s.track.kind === "video");
+      if (!videoSender && typeof entry.pc.getTransceivers === "function") {
+        const videoTransceiver = entry.pc
+          .getTransceivers()
+          .find(
+            (t) =>
+              (t.sender && t.sender.track && t.sender.track.kind === "video") ||
+              (t.receiver && t.receiver.track && t.receiver.track.kind === "video")
+          );
+        if (videoTransceiver) {
+          videoSender = videoTransceiver.sender;
+        }
+      }
       if (videoSender) {
         ops.push(videoSender.replaceTrack(newTrack).catch(() => {}));
       }
