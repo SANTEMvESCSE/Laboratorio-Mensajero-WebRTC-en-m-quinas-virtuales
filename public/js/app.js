@@ -24,8 +24,9 @@
     isSharingScreen: false,
     activeScreenSharerId: null,
     activeScreenSharerName: null,
-    peers: new Map(), // peerId -> { pc, peerInfo, chatChannel, fileChannel, polite, makingOffer, ignoreOffer, isSettingRemoteAnswerPending, pendingCandidates, remoteStream }
+    peers: new Map(), // peerId -> { pc, peerInfo, chatChannel, fileChannel, polite, makingOffer, ignoreOffer, isSettingRemoteAnswerPending, pendingCandidates, remoteStream, closed }
     roomPeersMeta: new Map(), // peerId -> { peerId, username, node }
+    recentlyLeftPeers: new Map(), // peerId -> timestampMs
     mediaTriedAuto: false,
     acquiringMediaPromise: null
   };
@@ -138,6 +139,7 @@
           const extraCam = await navigator.mediaDevices.getUserMedia({ video: VIDEO_CONSTRAINTS, audio: false });
           extraCam.getVideoTracks().forEach((t) => state.localStream.addTrack(t));
           state.camEnabled = true;
+          el.localVideo.classList.remove("video-empty");
           el.localVideo.srcObject = state.localStream;
           el.localVideo.muted = true;
           el.localVideo.play().catch(() => {});
@@ -214,6 +216,7 @@
 
       if (acquired) {
         state.localStream = acquired;
+        el.localVideo.classList.remove("video-empty");
         el.localVideo.srcObject = acquired;
         el.localVideo.muted = true;
         el.localVideo.play().catch(() => {});
@@ -236,18 +239,37 @@
     }
   }
 
+  function clearLocalVideo() {
+    if (window.MeshRetoController && window.MeshRetoController.clearVideoElement) {
+      window.MeshRetoController.clearVideoElement(el.localVideo);
+    } else if (el.localVideo) {
+      try {
+        el.localVideo.pause();
+      } catch (_e) {}
+      el.localVideo.srcObject = null;
+      el.localVideo.removeAttribute("src");
+      el.localVideo.removeAttribute("poster");
+      el.localVideo.classList.add("video-empty");
+      try {
+        el.localVideo.load();
+      } catch (_e) {}
+    }
+  }
+
   function updateMediaButtons() {
     const hasAudio = Boolean(state.localStream && state.localStream.getAudioTracks().length > 0);
     const hasVideo = Boolean(state.localStream && state.localStream.getVideoTracks().length > 0);
     el.btnToggleMic.disabled = !hasAudio;
     el.btnToggleCam.disabled = !hasVideo;
     el.btnShareScreen.disabled = !state.currentRoom;
-    el.btnHangup.disabled = !hasAudio && !hasVideo && state.peers.size === 0;
+    el.btnHangup.disabled = !hasAudio && !hasVideo && state.peers.size === 0 && !state.currentRoom;
     el.btnToggleMic.textContent = state.micEnabled ? "🎤 Silenciar Mic" : "🔇 Activar Mic";
     el.btnToggleCam.textContent = state.camEnabled ? "📷 Apagar Cámara" : "📷 Encender Cámara";
     const camLabel = hasVideo ? (state.camEnabled ? "Cam ON" : "Cam OFF") : "Sin Cam";
     const micLabel = hasAudio ? (state.micEnabled ? "Mic ON" : "Mic OFF") : "Sin Mic";
-    el.localMediaTag.textContent = (hasVideo || hasAudio) ? `${camLabel} · ${micLabel}` : "Solo receptor";
+    el.localMediaTag.textContent = (hasVideo || hasAudio)
+      ? `${camLabel} · ${micLabel}`
+      : (state.currentRoom ? "Solo receptor" : "Media inactivo");
   }
 
   function isPeerConnected(pc) {
@@ -317,6 +339,8 @@
           const data = JSON.parse(ev.data);
           if (data.type === "chat") {
             appendChatBubble(data.username, data.node, data.text, false);
+          } else if (data.type === "hangup") {
+            removePeer(peerEntry.peerInfo.peerId, true);
           }
         } catch (_err) {
           appendChatBubble(peerEntry.peerInfo.username, peerEntry.peerInfo.node, String(ev.data), false);
@@ -414,7 +438,8 @@
       pendingCandidates: [],
       chatChannel: null,
       fileChannel: null,
-      remoteStream: new MediaStream()
+      remoteStream: new MediaStream(),
+      closed: false
     };
     state.peers.set(peerInfo.peerId, entry);
 
@@ -443,6 +468,8 @@
     };
 
     pc.ontrack = ({ track }) => {
+      if (entry.closed || state.peers.get(peerInfo.peerId) !== entry) return;
+
       entry.remoteStream
         .getTracks()
         .filter((t) => t.kind === track.kind && t.id !== track.id)
@@ -453,6 +480,14 @@
       }
 
       const refresh = () => {
+        if (
+          entry.closed ||
+          state.peers.get(peerInfo.peerId) !== entry ||
+          pc.connectionState === "closed" ||
+          pc.signalingState === "closed"
+        ) {
+          return;
+        }
         if (window.MeshRetoController) {
           window.MeshRetoController.attachRemoteStream(
             peerInfo,
@@ -471,10 +506,21 @@
 
       refresh();
       track.onunmute = refresh;
-      track.onended = refresh;
+      track.onended = () => {
+        if (entry.closed || state.peers.get(peerInfo.peerId) !== entry) return;
+        const hasLiveTrack = entry.remoteStream.getTracks().some((t) => t.readyState !== "ended");
+        if (hasLiveTrack) {
+          refresh();
+        }
+      };
     };
 
     const syncConnState = () => {
+      if (entry.closed || state.peers.get(peerInfo.peerId) !== entry) return;
+      if (pc.connectionState === "closed" || pc.signalingState === "closed") {
+        removePeer(peerInfo.peerId, true);
+        return;
+      }
       const effectiveState = isPeerConnected(pc)
         ? "connected"
         : pc.connectionState || pc.iceConnectionState || "checking";
@@ -484,8 +530,7 @@
           pc.restartIce();
         }
       }
-      if (window.MeshRetoController) {
-        window.MeshRetoController.ensureRemoteTile(peerInfo, entry.remoteStream);
+      if (window.MeshRetoController && state.peers.get(peerInfo.peerId) === entry) {
         window.MeshRetoController.updateTileStatus(peerInfo.peerId, effectiveState);
       }
       if (effectiveState === "failed" || effectiveState === "disconnected") {
@@ -502,6 +547,7 @@
     pc.oniceconnectionstatechange = syncConnState;
 
     pc.onnegotiationneeded = async () => {
+      if (entry.closed || state.peers.get(peerInfo.peerId) !== entry || !state.currentRoom) return;
       try {
         entry.makingOffer = true;
         const offer = await pc.createOffer({
@@ -545,7 +591,15 @@
 
   async function handlePerfectNegotiationSignal(msg) {
     try {
+      if (!state.currentRoom) return;
+      if (msg.room && msg.room !== state.currentRoom) return;
       const senderId = msg.from;
+      if (!senderId) return;
+      const leftAt = state.recentlyLeftPeers.get(senderId);
+      if (leftAt && Date.now() - leftAt < 3000) return;
+      if (msg.type !== "offer" && !state.peers.has(senderId)) return;
+      if (msg.type === "offer" && !state.roomPeersMeta.has(senderId) && !state.peers.has(senderId)) return;
+
       const meta = state.roomPeersMeta.get(senderId) || {
         peerId: senderId,
         username: msg.fromUsername || senderId,
@@ -614,24 +668,77 @@
   }
 
   function removePeer(peerId, reason) {
+    if (!peerId) return;
+    if (reason) {
+      state.recentlyLeftPeers.set(peerId, Date.now());
+    }
     const entry = state.peers.get(peerId);
     const meta = state.roomPeersMeta.get(peerId);
+    const hadPeer = Boolean(entry || meta);
+
     state.roomPeersMeta.delete(peerId);
+    state.peers.delete(peerId);
+
     if (entry) {
+      entry.closed = true;
+      try {
+        entry.pc.onconnectionstatechange = null;
+        entry.pc.oniceconnectionstatechange = null;
+        entry.pc.ontrack = null;
+        entry.pc.onicecandidate = null;
+        entry.pc.onnegotiationneeded = null;
+        entry.pc.ondatachannel = null;
+      } catch (_err) {}
+
+      if (entry.chatChannel) {
+        entry.chatChannel.onopen = null;
+        entry.chatChannel.onclose = null;
+        entry.chatChannel.onmessage = null;
+        try {
+          entry.chatChannel.close();
+        } catch (_err) {}
+      }
+      if (entry.fileChannel) {
+        entry.fileChannel.onopen = null;
+        entry.fileChannel.onclose = null;
+        entry.fileChannel.onmessage = null;
+        try {
+          entry.fileChannel.close();
+        } catch (_err) {}
+      }
+      if (entry.remoteStream) {
+        entry.remoteStream.getTracks().forEach((t) => {
+          t.onunmute = null;
+          t.onended = null;
+          entry.remoteStream.removeTrack(t);
+        });
+      }
       try {
         entry.pc.close();
       } catch (_err) {}
-      state.peers.delete(peerId);
     }
+
+    if (state.activeScreenSharerId === peerId) {
+      state.activeScreenSharerId = null;
+      state.activeScreenSharerName = null;
+      if (window.MeshRetoController) {
+        window.MeshRetoController.hideSpotlight();
+      }
+    }
+
     if (window.MeshRetoController) {
       window.MeshRetoController.removeRemoteTile(peerId);
       window.MeshRetoController.applyBandwidthLimits(state.peers, el.pillBitrate);
     }
-    if (reason && meta) {
-      appendChatSystem(`${meta.username} (${meta.node}) se desconectó.`);
-      showError("Participante desconectado", `${meta.username} salió de la llamada o perdió conexión.`, true);
+
+    if (reason && hadPeer && meta) {
+      appendChatSystem(`${meta.username} (${meta.node}) salió de la llamada.`);
+      if (state.peers.size === 0) {
+        hideError();
+      }
     }
     renderPeerList();
+    updateMediaButtons();
     updateP2PStatusUI();
   }
 
@@ -773,6 +880,7 @@
           state.roomPeersMeta.clear();
           Array.from(state.peers.keys()).forEach((pid) => removePeer(pid, false));
           (msg.peers || []).forEach((p) => {
+            state.recentlyLeftPeers.delete(p.peerId);
             state.roomPeersMeta.set(p.peerId, p);
           });
           state.activeScreenSharerId = msg.activeScreenSharer || null;
@@ -798,6 +906,7 @@
 
         case "peer-joined":
           if (msg.peer && msg.peer.peerId !== state.peerId) {
+            state.recentlyLeftPeers.delete(msg.peer.peerId);
             state.roomPeersMeta.set(msg.peer.peerId, msg.peer);
             renderPeerList();
             appendChatSystem(`${msg.peer.username} (${msg.peer.node}) entró a la sala.`);
@@ -868,6 +977,15 @@
     hideError();
     state.mediaTriedAuto = true;
     await acquireLocalMedia({ retryVideo: true });
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.peerId) {
+      connectWebSocket();
+      return;
+    }
+    if (!state.currentRoom) {
+      const targetRoom = el.inputRoom.value.trim() || "general";
+      sendSignaling({ type: "join-room", room: targetRoom });
+      return;
+    }
     await syncAllPeersTracks();
     if (window.MeshRetoController) {
       window.MeshRetoController.applyBandwidthLimits(state.peers, el.pillBitrate);
@@ -875,22 +993,63 @@
     updateMediaButtons();
   }
 
+  function notifyPeersHangup() {
+    const msg = JSON.stringify({ type: "hangup", peerId: state.peerId });
+    state.peers.forEach((entry) => {
+      if (entry.chatChannel && entry.chatChannel.readyState === "open") {
+        try {
+          entry.chatChannel.send(msg);
+        } catch (_e) {}
+      }
+    });
+  }
+
   function hangupCall() {
     state.mediaTriedAuto = false;
-    if (state.isSharingScreen && window.MeshRetoController) {
-      window.MeshRetoController.stopScreenShare(state, updateMediaButtons, sendSignaling);
+    notifyPeersHangup();
+
+    if (state.isSharingScreen) {
+      state.isSharingScreen = false;
+      if (state.screenStream) {
+        state.screenStream.getTracks().forEach((t) => t.stop());
+        state.screenStream = null;
+      }
+      const btnShare = document.getElementById("btn-share-screen");
+      if (btnShare) btnShare.textContent = "🖥️ Compartir Pantalla";
+      if (state.currentRoom) {
+        sendSignaling({ type: "screen-share-stop", room: state.currentRoom });
+      }
     }
-    if (state.localStream) {
-      state.localStream.getTracks().forEach((t) => t.stop());
-      state.localStream = null;
-      el.localVideo.srcObject = null;
+    state.activeScreenSharerId = null;
+    state.activeScreenSharerName = null;
+    if (window.MeshRetoController) {
+      window.MeshRetoController.hideSpotlight();
     }
-    Array.from(state.peers.keys()).forEach((pid) => removePeer(pid, false));
+
     if (state.currentRoom) {
       sendSignaling({ type: "leave-room" });
       state.currentRoom = null;
-      el.currentRoomBadge.textContent = "Sin sala";
     }
+    el.currentRoomBadge.textContent = "Sin sala";
+
+    if (state.localStream) {
+      state.localStream.getTracks().forEach((t) => t.stop());
+      state.localStream = null;
+    }
+    clearLocalVideo();
+    state.micEnabled = true;
+    state.camEnabled = true;
+
+    Array.from(state.peers.keys()).forEach((pid) => removePeer(pid, false));
+    state.roomPeersMeta.clear();
+    if (window.MeshRetoController && window.MeshRetoController.removeAllRemoteTiles) {
+      window.MeshRetoController.removeAllRemoteTiles();
+    }
+    if (el.pillBitrate) {
+      el.pillBitrate.textContent = "Bitrate máx: 1500 kbps";
+    }
+    hideError();
+    renderPeerList();
     updateMediaButtons();
     updateP2PStatusUI();
   }
@@ -909,6 +1068,14 @@
 
   el.btnStartCall.addEventListener("click", startCall);
   el.btnHangup.addEventListener("click", hangupCall);
+  window.addEventListener("pagehide", () => {
+    if (state.currentRoom || state.peers.size > 0) {
+      notifyPeersHangup();
+      if (state.currentRoom) {
+        sendSignaling({ type: "leave-room" });
+      }
+    }
+  });
 
   el.btnToggleMic.addEventListener("click", () => {
     if (!state.localStream) return;

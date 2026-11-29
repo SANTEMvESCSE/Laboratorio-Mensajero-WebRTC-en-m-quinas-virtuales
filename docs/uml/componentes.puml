@@ -8,10 +8,10 @@ package "Navegador Cliente (Anfitrión / Red Local)" {
   [Interfaz Web\n(HTML5 + CSS3)] as UI
   package "Módulos JavaScript (app.js)" {
     [SignalingClient\n(WebSocket)] as SigClient
-    [MediaManager\n(getUserMedia / Sintético)] as MediaMgr
+    [MediaManager\n(getUserMedia Cámara/Mic Real)] as MediaMgr
     [ScreenShareController\n(getDisplayMedia / Bloqueo)] as ScreenCtrl
     [PeerMeshManager\n(RTCPeerConnection + Perfect Negotiation\n+ Control de Bitrate)] as MeshMgr
-    [ChatChannel\n(RTCDataChannel texto)] as ChatCh
+    [ChatChannel\n(RTCDataChannel texto + señal hangup)] as ChatCh
     [FileTransferManager\n(RTCDataChannel 16KB + SHA-256\n+ bufferedAmountLowThreshold)] as FileMgr
   }
 

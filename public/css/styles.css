@@ -341,6 +341,11 @@ input[type="file"] {
   background: #020617;
 }
 
+.video-tile video.video-empty {
+  opacity: 0;
+  visibility: hidden;
+}
+
 .tile-overlay {
   position: absolute;
   left: 0;

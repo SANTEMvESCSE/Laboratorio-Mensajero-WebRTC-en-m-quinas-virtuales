@@ -288,3 +288,74 @@ def test_07_bridge_resync_collision_and_frontend_hardening() -> None:
     assert "negotiated: true, id: 0" in app_js
     assert "negotiated: true, id: 1" in app_js
     assert "Cache-Control" in (ROOT / "server" / "node_server.py").read_text(encoding="utf-8")
+
+
+def test_08_hangup_cleanup_and_stale_peer_eviction() -> None:
+    """Verifica salida limpia (leave-room/rejoin), evicción de pares remotos y limpieza de recuadros."""
+    cluster = InMemoryCluster(ROOT / "public")
+    try:
+        cli_a = cluster.connect("nodo-a")
+        cli_b = cluster.connect("nodo-b")
+        cli_a.send({"type": "register", "peerId": "alice-a", "username": "Alice"})
+        cli_a.pop_type("registered")
+        cli_b.send({"type": "register", "peerId": "bob-b", "username": "Bob"})
+        cli_b.pop_type("registered")
+
+        cli_a.send({"type": "join-room", "room": "general"})
+        cli_a.pop_type("room-peers")
+        cli_b.send({"type": "join-room", "room": "general"})
+        cli_b.pop_type("room-peers")
+        cli_a.pop_type("peer-joined")
+
+        # 1. leave-room propaga peer-left a otro nodo y permite reingreso limpio
+        cli_b.send({"type": "leave-room"})
+        left_a = cli_a.pop_type("peer-left")
+        assert left_a["peerId"] == "bob-b"
+        assert "bob-b" not in cluster.state_a.rooms["general"]["members"]
+
+        cli_b.send({"type": "join-room", "room": "general"})
+        rejoin_b = cli_b.pop_type("room-peers")
+        assert [p["peerId"] for p in rejoin_b["peers"]] == ["alice-a"]
+        rejoin_a = cli_a.pop_type("peer-joined")
+        assert rejoin_a["peer"]["peerId"] == "bob-b"
+
+        # 2. peer-remove sin leave-room previo emite screen-share-stopped y peer-left locales
+        cluster.state_a.rooms["general"]["activeScreenSharer"] = "bob-b"
+        run_sync(
+            cluster.state_a.handle_bridge_message(
+                json.dumps({"msgId": "rm-bob", "originNode": "nodo-b", "bridgeType": "peer-remove", "peerId": "bob-b"})
+            )
+        )
+        stopped_a = cli_a.pop_type("screen-share-stopped")
+        assert stopped_a["peerId"] == "bob-b"
+        evicted_a = cli_a.pop_type("peer-left")
+        assert evicted_a["peerId"] == "bob-b"
+        assert "bob-b" not in cluster.state_a.rooms["general"]["members"]
+
+        # 3. full-sync emite peer-left si un par remoto desapareció durante desconexión de puente
+        cluster.state_a.peers["carol-b"] = {
+            "peerId": "carol-b",
+            "username": "Carol",
+            "node": "nodo-b",
+            "room": "general",
+        }
+        cluster.state_a.rooms["general"]["members"].add("carol-b")
+        run_sync(
+            cluster.state_a.handle_bridge_message(
+                json.dumps({"msgId": "fs-empty", "originNode": "nodo-b", "bridgeType": "full-sync", "peers": [], "rooms": []})
+            )
+        )
+        fs_left = cli_a.pop_type("peer-left")
+        assert fs_left["peerId"] == "carol-b"
+        assert "carol-b" not in cluster.state_a.rooms["general"]["members"]
+
+        cli_a.close()
+        cli_b.close()
+    finally:
+        cluster.stop()
+
+    mesh_js = (ROOT / "public" / "js" / "mesh_reto.js").read_text(encoding="utf-8")
+    app_js = (ROOT / "public" / "js" / "app.js").read_text(encoding="utf-8")
+    assert "function clearVideoElement(" in mesh_js
+    assert "function removeAllRemoteTiles(" in mesh_js
+    assert 'data.type === "hangup"' in app_js

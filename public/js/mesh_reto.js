@@ -20,6 +20,20 @@
     else grid.dataset.count = "many";
   }
 
+  function clearVideoElement(videoEl) {
+    if (!videoEl) return;
+    try {
+      videoEl.pause();
+    } catch (_e) {}
+    videoEl.srcObject = null;
+    videoEl.removeAttribute("src");
+    videoEl.removeAttribute("poster");
+    videoEl.classList.add("video-empty");
+    try {
+      videoEl.load();
+    } catch (_e) {}
+  }
+
   function safePlayRemoteVideo(vid) {
     if (!vid || !vid.srcObject) return;
     const p = vid.play();
@@ -85,6 +99,7 @@
     if (stream && stream.getTracks().length > 0) {
       const vid = document.getElementById(`remote-video-${peerInfo.peerId}`);
       if (vid) {
+        vid.classList.remove("video-empty");
         if (vid.srcObject !== stream) {
           if (stream._posterUrl) {
             vid.muted = true;
@@ -110,11 +125,27 @@
   }
 
   function removeRemoteTile(peerId) {
+    const vid = document.getElementById(`remote-video-${peerId}`);
+    if (vid) {
+      clearVideoElement(vid);
+    }
     const tile = document.getElementById(`remote-tile-${peerId}`);
     if (tile && tile.parentNode) {
       tile.parentNode.removeChild(tile);
-      updateGridCount();
     }
+    updateGridCount();
+  }
+
+  function removeAllRemoteTiles() {
+    const grid = getGridElement();
+    if (!grid) return;
+    grid.querySelectorAll(".video-tile").forEach((tile) => {
+      if (tile.id === "local-tile") return;
+      const vid = tile.querySelector("video");
+      if (vid) clearVideoElement(vid);
+      if (tile.parentNode) tile.parentNode.removeChild(tile);
+    });
+    updateGridCount();
   }
 
   async function applyBandwidthLimits(peersMap, pillBitrateEl) {
@@ -162,6 +193,7 @@
     const video = document.getElementById("spotlight-video");
     if (!area || !label || !video) return;
     label.textContent = labelText;
+    video.classList.remove("video-empty");
     if (video.srcObject !== stream) {
       if (stream && stream._posterUrl) {
         video.muted = true;
@@ -175,7 +207,7 @@
   function hideSpotlight() {
     const area = document.getElementById("spotlight-area");
     const video = document.getElementById("spotlight-video");
-    if (video) video.srcObject = null;
+    clearVideoElement(video);
     if (area) area.classList.add("hidden");
   }
 
@@ -371,6 +403,7 @@
 
   function applyDemoStreamToVideo(videoEl, stream) {
     if (!videoEl || !stream) return;
+    videoEl.classList.remove("video-empty");
     videoEl.muted = true;
     if (stream._posterUrl) {
       videoEl.poster = stream._posterUrl;
@@ -554,10 +587,12 @@
   }
 
   window.MeshRetoController = {
+    clearVideoElement,
     ensureRemoteTile,
     attachRemoteStream,
     updateTileStatus,
     removeRemoteTile,
+    removeAllRemoteTiles,
     applyBandwidthLimits,
     showSpotlight,
     hideSpotlight,

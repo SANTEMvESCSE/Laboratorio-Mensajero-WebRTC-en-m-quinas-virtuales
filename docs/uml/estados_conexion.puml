@@ -19,8 +19,8 @@ state "Ciclo RTCPeerConnection (por cada par)" as PeerLife {
 }
 
 EnSala --> PeerLife : Descubrimiento de par (peer-joined / room-peers)
-PeerLife --> EnSala : Par colgado / peer-left (notificación visible)
-EnSala --> SeñalizacionConectada : leave-room
+PeerLife --> EnSala : Par cuelga (hangup / peer-left → elimina recuadro)
+EnSala --> SeñalizacionConectada : leave-room / Colgar (limpia recuadro local)
 SeñalizacionConectada --> Desconectado : WS cerrado
 
 @enduml

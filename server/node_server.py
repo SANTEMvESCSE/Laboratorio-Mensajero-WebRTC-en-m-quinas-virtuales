@@ -578,6 +578,24 @@ class NodeState:
         msg = {"type": "room-list", "rooms": self.serialize_rooms(), "peers": self.serialize_peers()}
         await self.broadcast_local_all(msg)
 
+    async def _evict_peer_from_room_local(
+        self, pid: str, old_peer: dict[str, Any] | None, fallback_node: str, rname: str, room: dict[str, Any]
+    ) -> None:
+        """Retira un par remoto de una sala y notifica localmente su salida y liberación de pantalla."""
+        room["members"].discard(pid)
+        uname = old_peer.get("username", pid) if old_peer else pid
+        unode = old_peer.get("node", fallback_node) if old_peer else fallback_node
+        if room["activeScreenSharer"] == pid:
+            room["activeScreenSharer"] = None
+            await self.broadcast_room_local(
+                rname,
+                {"type": "screen-share-stopped", "room": rname, "peerId": pid, "username": uname},
+            )
+        await self.broadcast_room_local(
+            rname,
+            {"type": "peer-left", "room": rname, "peerId": pid, "username": uname, "node": unode},
+        )
+
     async def handle_bridge_message(self, raw_text: str) -> None:
         try:
             msg = json.loads(raw_text)
@@ -593,12 +611,17 @@ class NodeState:
 
         if btype == "full-sync":
             remote_peers = msg.get("peers", [])
+            remote_peer_rooms = {rp["peerId"]: rp.get("room") for rp in remote_peers}
             # Limpiar pares antiguos de ese nodo origen
             stale = [pid for pid, p in self.peers.items() if p["node"] == origin]
             for pid in stale:
-                self.peers.pop(pid, None)
-                for r in self.rooms.values():
-                    r["members"].discard(pid)
+                old_peer = self.peers.pop(pid, None)
+                for rname, r in self.rooms.items():
+                    if pid in r["members"]:
+                        if remote_peer_rooms.get(pid) != rname:
+                            await self._evict_peer_from_room_local(pid, old_peer, origin, rname, r)
+                        else:
+                            r["members"].discard(pid)
             for rp in remote_peers:
                 pid = rp["peerId"]
                 self.peers[pid] = rp
@@ -626,11 +649,10 @@ class NodeState:
 
         if btype == "peer-remove":
             pid = msg["peerId"]
-            for r in self.rooms.values():
-                r["members"].discard(pid)
-                if r["activeScreenSharer"] == pid:
-                    r["activeScreenSharer"] = None
-            self.peers.pop(pid, None)
+            old_peer = self.peers.pop(pid, None)
+            for rname, r in self.rooms.items():
+                if pid in r["members"]:
+                    await self._evict_peer_from_room_local(pid, old_peer, origin, rname, r)
             self.log("BRIDGE", origin, self.node_name, f"Desconexión remota de {pid}")
             await self.broadcast_room_list_everywhere()
             return

@@ -87,14 +87,15 @@ vagrant up
 
 ## Cómo Probar Fase 3 y el RETO (4+ Participantes y Pantalla Compartida)
 
-1. Abre los navegadores repartidos entre ambas VMs usando **HTTPS (`:8443`)** (aceptando el certificado local la primera vez):
+1. En VirtualBox, inicia **`VM-SERVER`** (`192.168.1.38`) y **`VM-CLIENTE`** (`192.168.1.39`) directamente desde el Administrador de VirtualBox; en la ventana de `VM-CLIENTE`, activa la cámara web en **Dispositivos → Cámaras web → ASUS FHD webcam**.
+2. Abre los navegadores repartidos entre ambas VMs usando **HTTPS (`:8443`)** (aceptando el certificado local la primera vez):
    - En tu **PC Windows** (Cliente A → VM 1): abre `https://192.168.1.38:8443` (`nodo-a`, usuario por defecto `Alice`).
-   - En el **escritorio de VM 2 (`192.168.1.39`)**: haz doble clic en **Mensajero WebRTC (nodo-b)** o ejecuta `abrir-mensajero` en su terminal (abre Google Chrome en `https://192.168.1.39:8443`, usuario automático `Bob`).
+   - En el **escritorio de VM 2 (`192.168.1.39`)**: haz doble clic en **Mensajero WebRTC (nodo-b)** o ejecuta `abrir-mensajero` en su terminal (habilita el micrófono en PulseAudio y abre Google Chrome en `https://192.168.1.39:8443`, usuario automático `Bob`).
    - Para el **RETO (4 participantes)**: abre 2 pestañas más en tu PC Windows apuntando a `:8443` de `192.168.1.38` y `192.168.1.39`.
-2. Si algún navegador tiene cámara/micrófono ocupado o ausente, la interfaz te permite seguir recibiendo audio/video remoto e iniciar videollamada con los dispositivos disponibles en cada equipo.
-3. Conecta los 4 participantes a la misma sala (`sala-reto` o `general`), verifica la cuadrícula 2×2 y el ajuste automático a `450 kbps/par`.
-4. Presiona **🖥️ Compartir Pantalla** en uno de los participantes para verlo en la **Vista destacada (Spotlight)** superior y comprobar el bloqueo si otro usuario intenta compartir al mismo tiempo.
-5. Envía mensajes por el chat P2P y prueba **⚡ Enviar 20 MB** o archivos de audio, video, imagen y texto para comprobar la barra de progreso, el sello `SHA-256 ✓` y la reproducción integrada.
+3. Si algún navegador tiene cámara/micrófono ocupado o ausente, la interfaz te permite seguir recibiendo audio/video remoto e iniciar videollamada con los dispositivos disponibles en cada equipo.
+4. Conecta los 4 participantes a la misma sala (`sala-reto` o `general`), verifica la cuadrícula 2×2 y el ajuste automático a `450 kbps/par`. Al pulsar **📴 Colgar**, el recuadro propio queda vacío (`Media inactivo`) y desaparece por completo para los demás participantes.
+5. Presiona **🖥️ Compartir Pantalla** en uno de los participantes para verlo en la **Vista destacada (Spotlight)** superior y comprobar el bloqueo si otro usuario intenta compartir al mismo tiempo.
+6. Envía mensajes por el chat P2P y prueba **⚡ Enviar 20 MB** o archivos de audio, video, imagen y texto para comprobar la barra de progreso, el sello `SHA-256 ✓` y la reproducción integrada.
 
 ---
 
@@ -137,7 +138,7 @@ Mensajero_WebRTC_U/
 │   ├── demo_fase2_consola.py   # Demostración automatizada Fase 2 + logs
 │   └── qa_verify_vms.py        # Verificación QA en vivo sobre las 2 VMs (HTTPS, WSS, RETO)
 ├── tests/
-│   └── test_signaling_nodes.py # Suite pytest (7 pruebas: puente, consola, sala 4 pares, pantalla, 20 MB, TLS SAN)
+│   └── test_signaling_nodes.py # Suite pytest (8 pruebas: puente, consola, sala 4 pares, pantalla, 20 MB, TLS SAN, resync y colgado)
 └── docs/
     ├── Informe_Investigacion_WebRTC_UTP.pdf
     ├── Documento_Final_WebRTC_UTP.pdf
