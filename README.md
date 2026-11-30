@@ -101,7 +101,7 @@ vagrant up
 
 ## Video de Demostración (Máximo 5 Minutos)
 
-- **Enlace al video de demostración:** *[Insertar aquí enlace de YouTube/Drive antes de enviar por Google Classroom — demostrando encendido/estado de las dos VMs VirtualBox, chat P2P, videollamada 1-a-1 y grupal de 4 participantes + pantalla compartida, y envío de archivos de audio, video, texto y 20 MB]*.
+- **Enlace al video de demostración:** [Ver demostración en YouTube](https://www.youtube.com/watch?v=uTd9lRv49qY) (`https://www.youtube.com/watch?v=uTd9lRv49qY`) — demostración del encendido y estado de las dos VMs VirtualBox, chat P2P, videollamada 1-a-1 y grupal de 4 participantes + pantalla compartida, limpieza al colgar y envío de archivos de audio, video, texto y 20 MB+.
 
 ---
 
