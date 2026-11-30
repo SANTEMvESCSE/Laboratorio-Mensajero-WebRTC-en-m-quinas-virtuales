@@ -16,7 +16,7 @@ node "Equipo Anfitrión (Windows 11 · 10 cores / 15.6 GB RAM + Oracle VirtualBo
       component "systemd: mensajero-webrtc.service\nnode_server.py\nHTTP/WS :8080 | HTTPS/WSS :8443 (TLS SAN)" as SrvA
     }
 
-    node "VM 2: nodo-b (192.168.1.39)\nUbuntu Desktop 64-bit · 2 vCPU / 1 GB RAM\n/etc/hosts + ufw (22, 8080, 8443/tcp + 1024:65535/udp)" as VMB {
+    node "VM 2: nodo-b (192.168.1.39)\nUbuntu Desktop 64-bit · 2 vCPU / 2 GB RAM\n/etc/hosts + ufw (22, 8080, 8443/tcp + 1024:65535/udp)" as VMB {
       component "systemd: mensajero-webrtc.service\nnode_server.py\nHTTP/WS :8080 | HTTPS/WSS :8443 (TLS SAN)" as SrvB
     }
   }

@@ -19,7 +19,7 @@ Aplicación distribuida de comunicación en tiempo real sobre **dos máquinas vi
 
 ## Requisitos
 
-- **Virtualización (entorno objetivo):** Oracle VirtualBox con dos máquinas virtuales Ubuntu/Debian 64-bit (1 GB RAM y 2 vCPU recomendados por VM; opcionalmente Vagrant para crearlas automáticamente con [Vagrantfile](Vagrantfile)).
+- **Virtualización (entorno objetivo):** Oracle VirtualBox con dos máquinas virtuales Ubuntu/Debian 64-bit (2 vCPU y 1 GB RAM para `nodo-a` Ubuntu Server; 2 vCPU y 2 GB RAM para `nodo-b` Ubuntu Desktop; opcionalmente Vagrant para crearlas automáticamente con [Vagrantfile](Vagrantfile)).
 - **En el anfitrión / pruebas locales:** Python 3.11+ y dependencias de [requirements.txt](requirements.txt) (`pip install -r requirements.txt`).
 - **Navegador web en el anfitrión:** Chrome, Edge o Firefox moderno con soporte WebRTC.
 

@@ -28,7 +28,7 @@ Vagrant.configure("2") do |config|
     node_b.vm.provider "virtualbox" do |vb|
       vb.name = "webrtc-nodo-b"
       vb.cpus = 2
-      vb.memory = 1024
+      vb.memory = 2048
     end
     node_b.vm.provision "shell", path: "deploy/provision_vm.sh", args: ["nodo-b", "192.168.1.39", "192.168.1.38"]
   end
